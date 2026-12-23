@@ -1,0 +1,113 @@
+@url = {{$processEnv PRODUCTS_API_URL}}
+@auth = {{$processEnv PRODUCTS_HTTPYAC_AUTH}}
+@manualProductId = {{$processEnv PRODUCT_ID}}
+
+# DEV ONLY. This suite replaces and clears the signed caller's basket.
+# A full run reuses its new product ID. For individual requests, export PRODUCT_ID.
+
+### 1. Create a $25.00 test product
+# @name createBasketProduct
+POST {{url}}/product
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"name":"Basket Smoke Product","priceInCents":2500,"currency":"USD","category":"basket-smoke"}
+
+?? status == 201
+?? js response.parsedBody.id.length > 0
+
+{{
+  $global.basketProductId = response.parsedBody.id;
+}}
+
+### 2. Save two units (client sends no prices)
+# @name saveBasket
+PUT {{url}}/basket
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"items":[{"productId":"{{$global.basketProductId || manualProductId}}","quantity":2}]}
+
+?? status == 200
+?? js response.parsedBody.items[0].quantity == 2
+?? js response.parsedBody.items[0].unitPriceInCents == 2500
+?? js response.parsedBody.items[0].lineTotalInCents == 5000
+?? js response.parsedBody.currency == USD
+?? js response.parsedBody.subtotalInCents == 5000
+?? js response.parsedBody.discountInCents == 0
+?? js response.parsedBody.totalPriceInCents == 5000
+
+### 3. Fresh read before checkout
+# @name readBasketBeforeCheckout
+GET {{url}}/basket
+Authorization: {{auth}}
+
+?? status == 200
+?? js response.parsedBody.totalPriceInCents == 5000
+?? js response.parsedBody.discountInCents == 0
+
+### 4. Trigger a safe application error (save x-request-id for Lambda logs)
+# @name rejectInvalidCoupon
+POST {{url}}/basket/checkout
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"couponCode":"INVALID"}
+
+?? status == 422
+?? js response.parsedBody.requestId.length > 0
+
+### 5. Apply the 20% dev coupon and submit checkout to EventBridge
+# @name checkoutTest20
+POST {{url}}/basket/checkout
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"couponCode":"TEST20"}
+
+?? status == 202
+?? js response.parsedBody.eventId.length > 0
+
+### 6. Fresh read proves the discounted total was persisted
+# @name readBasketAfterCheckout
+GET {{url}}/basket
+Authorization: {{auth}}
+
+?? status == 200
+?? js response.parsedBody.couponCode == TEST20
+?? js response.parsedBody.currency == USD
+?? js response.parsedBody.subtotalInCents == 5000
+?? js response.parsedBody.discountInCents == 1000
+?? js response.parsedBody.totalPriceInCents == 4000
+
+### 7. Gateway rejects an unsigned request (save apigw-requestid for Gateway logs)
+# @name rejectUnsignedBasket
+GET {{url}}/basket
+
+?? status == 403
+
+### 8. Clear the test caller's basket
+# @name clearBasket
+PUT {{url}}/basket
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"items":[]}
+
+?? status == 200
+?? js response.parsedBody.items.length == 0
+?? js response.parsedBody.totalPriceInCents == 0
+
+### 9. Empty baskets cannot check out
+# @name rejectEmptyCheckout
+POST {{url}}/basket/checkout
+Authorization: {{auth}}
+
+?? status == 409
+
+### 10. Delete the test product
+# @name deleteBasketProduct
+DELETE {{url}}/product/{{$global.basketProductId || manualProductId}}
+Authorization: {{auth}}
+
+?? status == 204

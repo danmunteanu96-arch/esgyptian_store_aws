@@ -84,9 +84,25 @@ function statusOf(exception: unknown): number {
 
 function publicMessage(statusCode: number, label: string): string {
   if (statusCode >= 500) return 'An unexpected error occurred.';
-  if (statusCode === HttpStatus.BAD_REQUEST) return 'Invalid request.';
-  if (statusCode === HttpStatus.NOT_FOUND) return 'Resource not found.';
-  return label;
+  // Keep actionable client errors independent of the original exception text.
+  switch (statusCode) {
+    case HttpStatus.BAD_REQUEST:
+      return 'Invalid request.';
+    case HttpStatus.UNAUTHORIZED:
+      return 'Authentication required.';
+    case HttpStatus.FORBIDDEN:
+      return 'Access denied.';
+    case HttpStatus.NOT_FOUND:
+      return 'Resource not found.';
+    case HttpStatus.CONFLICT:
+      return 'Request conflicts with the current resource state.';
+    case HttpStatus.UNPROCESSABLE_ENTITY:
+      return 'Invalid request data.';
+    case HttpStatus.TOO_MANY_REQUESTS:
+      return 'Too many requests. Try again later.';
+    default:
+      return label;
+  }
 }
 
 function identifier(value: unknown): string | undefined {

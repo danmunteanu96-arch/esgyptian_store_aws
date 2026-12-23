@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist/basket",
+    "declaration": false,
+    "incremental": false
+  },
+  "include": ["src/basket/main.ts"],
+  "exclude": ["node_modules", "dist", "**/*spec.ts"]
+}

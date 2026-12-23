@@ -29,7 +29,11 @@ async function request(method: string, url: string, body?: unknown, extraHeaders
     version: '2.0', routeKey: `${method} ${path.replace(/\/product\/[^/]+$/, '/product/{id}')}`, rawPath: path,
     rawQueryString: searchParams.toString(), queryStringParameters: Object.fromEntries(searchParams),
     headers: { host: 'example.test', 'x-request-id': 'untrusted-client-id', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extraHeaders },
-    requestContext: { requestId: 'gateway-test-id', http: { method, path, sourceIp: '127.0.0.1' } },
+    requestContext: {
+      accountId: '111111111111', apiId: 'test-api', domainName: 'example.test', domainPrefix: 'example',
+      requestId: 'gateway-test-id', routeKey: `${method} ${path}`, stage: '$default', time: '01/Jan/2026:00:00:00 +0000', timeEpoch: 1767225600000,
+      http: { method, path, protocol: 'HTTP/1.1', sourceIp: '127.0.0.1', userAgent: 'test' },
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     isBase64Encoded: false,
   } as APIGatewayProxyEventV2;
@@ -111,7 +115,7 @@ test('rejects invalid writes and returns 404 for missing reads and replacements'
 
   send.mockResolvedValueOnce({});
   expect((await request('GET', `/product/${id}`)).statusCode).toBe(404);
-  send.mockRejectedValueOnce(new ConditionalCheckFailedException({ $metadata: {} }));
+  send.mockRejectedValueOnce(new ConditionalCheckFailedException({ $metadata: {}, message: 'Conditional check failed' }));
   expect((await request('PUT', `/product/${id}`, product)).statusCode).toBe(404);
 });
 

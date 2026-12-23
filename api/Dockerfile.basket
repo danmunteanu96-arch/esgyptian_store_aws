@@ -1,0 +1,19 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json tsconfig.basket.json ./
+COPY src/ ./src/
+# Compile decorator metadata with TypeScript; Bun executes the emitted application.
+RUN npm run build:basket && npm prune --omit=dev --no-audit --no-fund
+
+FROM public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 AS adapter
+FROM oven/bun:1.5.0
+WORKDIR /app
+COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist/basket ./dist/basket
+# Override the base image entrypoint so Lambda starts the Bun executable directly.
+ENTRYPOINT ["bun"]
+CMD ["dist/basket/basket/main.js"]

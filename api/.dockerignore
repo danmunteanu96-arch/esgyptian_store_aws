@@ -1,0 +1,8 @@
+.agents
+.claude
+.env*
+.npmrc
+node_modules
+dist
+coverage
+*.log

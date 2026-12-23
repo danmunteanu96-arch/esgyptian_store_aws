@@ -1,13 +1,63 @@
 import { App, Stack } from 'aws-cdk-lib/core';
 import { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { Code } from 'aws-cdk-lib/aws-lambda';
+import { Repository } from 'aws-cdk-lib/aws-ecr';
+import { Code, DockerImageCode } from 'aws-cdk-lib/aws-lambda';
 import { InfraStack } from '../lib/infra-stack';
+
+// Supply a prebuilt image reference so template tests never require a Docker daemon.
+function basketImage(app: App): DockerImageCode {
+  const images = new Stack(app, 'TestImages');
+  return DockerImageCode.fromEcr(new Repository(images, 'BasketImage'), { tagOrDigest: 'test' });
+}
+
+test('routes Basket to an image Lambda with its own table and event bus', () => {
+  const app = new App();
+  const template = Template.fromStack(new InfraStack(app, 'TestStack', {
+    productsCode: Code.fromInline('exports.handler = async () => {};'),
+    basketCode: basketImage(app),
+    deploymentEnvironment: 'dev',
+  }));
+  template.hasResource('AWS::DynamoDB::GlobalTable', {
+    DeletionPolicy: 'Delete',
+    Properties: { KeySchema: [{ AttributeName: 'ownerId', KeyType: 'HASH' }] },
+  });
+  template.hasResourceProperties('AWS::Events::EventBus', { Name: 'dev-basket-events' });
+  const busId = template.getResourceId('AWS::Events::EventBus');
+  template.resourceCountIs('AWS::DynamoDB::GlobalTable', 2);
+  const productsTableId = template.getResourceId('AWS::DynamoDB::GlobalTable', {
+    Properties: { KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }] },
+  });
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    PackageType: 'Image',
+    Runtime: Match.absent(),
+    Environment: { Variables: Match.objectLike({
+      BASKET_TABLE_NAME: Match.anyValue(),
+      BASKET_EVENT_BUS_NAME: { Ref: busId },
+      PRODUCTS_TABLE_NAME: { Ref: productsTableId },
+      APP_ENV: 'dev',
+    }) },
+  });
+  template.hasResourceProperties('AWS::IAM::Policy', {
+    PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({
+      Action: 'events:PutEvents',
+      Resource: { 'Fn::GetAtt': [busId, 'Arn'] },
+    }), Match.objectLike({
+      Action: 'dynamodb:BatchGetItem',
+      Resource: { 'Fn::GetAtt': [productsTableId, 'Arn'] },
+    })]) },
+  });
+  for (const route of ['GET /basket', 'PUT /basket', 'POST /basket/checkout']) {
+    template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: route, AuthorizationType: 'AWS_IAM' });
+  }
+});
 
 // Access logging must be enabled on the existing HTTP API stage, before Lambda is invoked.
 test('ships dev gateway access logs without adding a second stage', () => {
-  const stack = new InfraStack(new App(), 'TestStack', {
+  const app = new App();
+  const stack = new InfraStack(app, 'TestStack', {
     productsCode: Code.fromInline('exports.handler = async () => {};'),
+    basketCode: basketImage(app),
     deploymentEnvironment: 'dev',
   });
   const template = Template.fromStack(stack);
@@ -36,16 +86,18 @@ test('ships dev gateway access logs without adding a second stage', () => {
 
 // Test the generated infrastructure without packaging a NestJS release.
 test('routes product CRUD through a single Lambda to a retained products table', () => {
-  const stack = new InfraStack(new App(), 'TestStack', {
+  const app = new App();
+  const stack = new InfraStack(app, 'TestStack', {
     productsCode: Code.fromInline('exports.handler = async () => {};'),
+    basketCode: basketImage(app),
     deploymentEnvironment: 'prod',
   });
   const template = Template.fromStack(stack);
 
   template.hasResourceProperties('AWS::ApiGatewayV2::Api', { ProtocolType: 'HTTP' });
-  template.resourceCountIs('AWS::ApiGatewayV2::Integration', 1);
+  template.resourceCountIs('AWS::ApiGatewayV2::Integration', 2);
   template.hasResourceProperties('AWS::ApiGatewayV2::Integration', { PayloadFormatVersion: '2.0' });
-  template.resourceCountIs('AWS::Lambda::Function', 1);
+  template.resourceCountIs('AWS::Lambda::Function', 2);
   template.hasResourceProperties('AWS::Lambda::Function', {
     Runtime: 'nodejs24.x',
     Environment: {
@@ -94,8 +146,8 @@ test('routes product CRUD through a single Lambda to a retained products table',
   });
   expect(JSON.stringify(template.findResources('AWS::IAM::Policy'))).not.toContain('dynamodb:Scan');
 
-  // Require exactly the public contract, with no leftover plural or PATCH routes.
-  template.resourceCountIs('AWS::ApiGatewayV2::Route', 5);
+  // Keep five Products routes and three Basket routes, with no catch-all.
+  template.resourceCountIs('AWS::ApiGatewayV2::Route', 8);
   for (const route of ['GET /product', 'POST /product', 'GET /product/{id}', 'PUT /product/{id}', 'DELETE /product/{id}']) {
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: route, AuthorizationType: 'AWS_IAM' });
   }
