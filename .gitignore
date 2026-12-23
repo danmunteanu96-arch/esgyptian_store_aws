@@ -1,0 +1,27 @@
+# Dependencies and generated files
+node_modules/
+dist/
+coverage/
+cdk.out/
+.cdk.staging/
+cdk.context.json
+*.tsbuildinfo
+*.log
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+.aws/
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local agent tooling (keep project code and documentation separate)
+.agents/
+.claude/
+/api/AGENTS.md
+/api/CLAUDE.md

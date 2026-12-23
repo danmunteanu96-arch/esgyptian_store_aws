@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+(( $# == 0 )) || fail 'Run bash workscripts/destroy without arguments.'
+
+# Select and verify the AWS target without modifying the saved CLI configuration.
+profile=${AWS_PROFILE:-default}
+printf 'AWS profile [%s]: ' "$profile"
+IFS= read -r selected || exit 1
+profile=${selected:-$profile}
+default_region=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
+if [[ -z $default_region ]]; then
+  default_region=$(aws configure get region --profile "$profile" 2>/dev/null || true)
+fi
+default_region=${default_region%$'\r'}
+printf 'AWS region [%s]: ' "${default_region:-required}"
+IFS= read -r selected || exit 1
+region=${selected:-$default_region}
+[[ $region =~ ^[a-z0-9]+(-[a-z0-9]+)+-[0-9]+$ ]] || fail 'Enter a valid AWS region.'
+
+aws_target() {
+  MSYS2_ARG_CONV_EXCL='*' aws --profile "$profile" --region "$region" --no-cli-pager "$@"
+}
+
+account=$(aws_target sts get-caller-identity --query Account --output text)
+account=${account%$'\r'}
+[[ $account =~ ^[0-9]{12}$ ]] || fail 'Could not verify the AWS account.'
+printf '\nAWS target: account %s, region %s, profile %s\n' "$account" "$region" "$profile"
+
+# Only AWS's explicit "does not exist" response counts as an absent stack.
+describe_stack() {
+  local value
+  if value=$(aws_target cloudformation describe-stacks --stack-name "$1" \
+    --query 'Stacks[0].[StackId,StackStatus,EnableTerminationProtection]' --output text 2>&1); then
+    printf '%s\n' "${value//$'\r'/}"
+  elif [[ $value == *'(ValidationError)'* && $value == *'does not exist'* ]]; then
+    return 0
+  else
+    printf '%s\n' "$value" >&2
+    return 1
+  fi
+}
+
+inventory() {
+  aws_target cloudformation list-stack-resources --stack-name "$1" \
+    --query 'StackResourceSummaries[].[LogicalResourceId,ResourceType,PhysicalResourceId]' --output text
+}
+
+app=$(describe_stack InfraStack)
+if [[ -z $app ]]; then
+  printf 'No active InfraStack. Enter its full ARN to resume retained-resource cleanup, or press Enter to skip: '
+  IFS= read -r previous || exit 1
+  if [[ -n $previous ]]; then
+    [[ $previous == arn:*:cloudformation:"$region":"$account":stack/InfraStack/* ]] || fail 'Not an InfraStack ARN in the selected account and region.'
+    app=$(describe_stack "$previous")
+    [[ -n $app ]] || fail 'That InfraStack could not be found.'
+  fi
+fi
+
+app_id=''
+app_status=''
+table_logical=''
+table_name=''
+log_groups=()
+if [[ -n $app ]]; then
+  IFS=$'\t' read -r app_id app_status app_protected <<< "$app"
+  [[ $app_id == arn:*:cloudformation:"$region":"$account":stack/InfraStack/* ]] || fail 'Unexpected application stack ARN.'
+  [[ ${app_protected,,} != true ]] || fail 'InfraStack has termination protection; this script will not change it.'
+  resources=$(inventory "$app_id")
+  api_found=false
+  function_found=false
+  while IFS=$'\t' read -r logical kind physical; do
+    case "$kind:$logical" in
+      AWS::ApiGatewayV2::Api:ProductsApi*) api_found=true ;;
+      AWS::Lambda::Function:ProductsFunction*) function_found=true ;;
+      AWS::DynamoDB::GlobalTable:ProductsTable*) table_logical=$logical; table_name=$physical ;;
+      AWS::Logs::LogGroup:ProductsLogGroup*)
+        [[ -n $physical && $physical != None ]] || fail 'Missing Products log group name.'
+        log_groups+=("$physical") ;;
+    esac
+  done <<< "${resources//$'\r'/}"
+  [[ $api_found == true && $function_found == true && -n $table_logical && -n $table_name && $table_name != None && ${#log_groups[@]} -gt 0 ]] \
+    || fail 'InfraStack does not match the Products API. Nothing was deleted.'
+  printf '\nProducts stack: %s\nProducts table: %s\n' "$app_id" "$table_name"
+  printf 'Products log group: %s\n' "${log_groups[@]}"
+fi
+
+# Bootstrap is regional infrastructure, never inferred to be app-owned.
+toolkit_id=''
+toolkit_status=''
+bucket=''
+repository=''
+toolkit=$(describe_stack CDKToolkit)
+if [[ -n $toolkit ]]; then
+  printf '\nRemove CDKToolkit and ALL its deployment assets?\n'
+  printf 'Only choose yes if you bootstrapped this account/region for this session and nothing else uses it. [y/N]: '
+  IFS= read -r choice || exit 1
+  if [[ ${choice,,} == y || ${choice,,} == yes ]]; then
+    IFS=$'\t' read -r toolkit_id toolkit_status toolkit_protected <<< "$toolkit"
+    [[ $toolkit_id == arn:*:cloudformation:"$region":"$account":stack/CDKToolkit/* ]] || fail 'Unexpected bootstrap stack ARN.'
+    [[ ${toolkit_protected,,} != true ]] || fail 'CDKToolkit has termination protection; this script will not change it.'
+    # Refuse bootstrap removal when any other active stack is present.
+    other=$(aws_target cloudformation list-stacks \
+      --query "StackSummaries[?StackStatus!='DELETE_COMPLETE' && StackName!='InfraStack' && StackName!='CDKToolkit'].StackName" --output text)
+    other=${other//$'\r'/}
+    [[ -z $other || $other == None ]] || fail "Other active stacks found; keep CDKToolkit: $other"
+    bootstrap_resources=$(inventory "$toolkit_id")
+    while IFS=$'\t' read -r logical kind physical; do
+      case "$kind:$logical" in
+        AWS::S3::Bucket:StagingBucket) bucket=$physical ;;
+        AWS::ECR::Repository:ContainerAssetsRepository) repository=$physical ;;
+      esac
+    done <<< "${bootstrap_resources//$'\r'/}"
+    # Only target the standard bootstrapped resources, never a custom/shared bucket.
+    [[ $bucket == cdk-*-assets-"$account"-"$region" ]] || fail 'The bootstrap bucket is not standard; refusing to delete it.'
+    [[ $repository == cdk-*-container-assets-"$account"-"$region" ]] || fail 'The bootstrap ECR repository is not standard; refusing to delete it.'
+    command -v node >/dev/null || fail 'Node.js is required to purge bootstrap assets.'
+    printf 'Bootstrap stack: %s\nVersioned S3 bucket: %s\nECR repository: %s\n' "$toolkit_id" "$bucket" "$repository"
+  fi
+fi
+
+if [[ -z $app_id && -z $toolkit_id ]]; then
+  printf 'No resources selected. Nothing deleted.\n'
+  exit 0
+fi
+
+# Show the full target before making any irreversible AWS calls.
+target=InfraStack
+[[ -n $toolkit_id ]] && target=InfraStack+CDKToolkit
+confirmation="${account}/${region}/${target}"
+printf '\nThis permanently deletes the resources shown above.\nType %s to continue: ' "$confirmation"
+IFS= read -r answer || exit 1
+[[ $answer == "$confirmation" ]] || fail 'Confirmation did not match. Nothing was deleted.'
+
+remove_stack() {
+  local id=$1 status=$2
+  case "$status" in
+    DELETE_COMPLETE|DELETE_IN_PROGRESS) ;;
+    *) aws_target cloudformation delete-stack --stack-name "$id" ;;
+  esac
+  if [[ $status != DELETE_COMPLETE ]]; then
+    aws_target cloudformation wait stack-delete-complete --stack-name "$id"
+  fi
+}
+
+if [[ -n $app_id ]]; then
+  # Delete the Lambda before purging logs so it cannot write more entries.
+  remove_stack "$app_id" "$app_status"
+  table_status=$(aws_target cloudformation describe-stack-resource --stack-name "$app_id" \
+    --logical-resource-id "$table_logical" --query StackResourceDetail.ResourceStatus --output text)
+  case "${table_status%$'\r'}" in
+    DELETE_COMPLETE) ;;
+    DELETE_SKIPPED)
+      # Older revisions retained the dev table; delete only its recorded physical name.
+      if result=$(aws_target dynamodb delete-table --table-name "$table_name" 2>&1); then
+        aws_target dynamodb wait table-not-exists --table-name "$table_name"
+      elif [[ $result != *'(ResourceNotFoundException)'* ]]; then
+        fail "Could not delete retained table $table_name: $result"
+      fi ;;
+    *) fail "Unexpected table status: $table_status. Inspect CloudFormation events." ;;
+  esac
+  for log_group in "${log_groups[@]}"; do
+    if result=$(aws_target logs delete-log-group --log-group-name "$log_group" 2>&1); then
+      printf 'Deleted log group: %s\n' "$log_group"
+    elif [[ $result != *'(ResourceNotFoundException)'* ]]; then
+      fail "Could not delete log group $log_group: $result"
+    fi
+  done
+fi
+
+# Use AWS CLI JSON responses for batch operations; never parse object keys as shell words.
+purge_assets() {
+  node --input-type=commonjs - "$1" "$profile" "$region" "$account" "$bucket" "$repository" <<'NODE'
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+
+const [mode, profile, region, account, bucket, repository] = process.argv.slice(2);
+const work = mkdtempSync(join(tmpdir(), 'products-destroy-'));
+function aws(args, request) {
+  if (request) {
+    const path = join(work, 'request.json');
+    writeFileSync(path, JSON.stringify(request));
+    args = [...args, '--cli-input-json', 'file://' + path.replace(/\\/g, '/')];
+  }
+  const value = execFileSync('aws', ['--profile', profile, '--region', region, '--no-cli-pager', '--output', 'json', ...args], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  });
+  return value.trim() ? JSON.parse(value) : {};
+}
+
+try {
+  if (mode === 'images') {
+    // Empty ECR first; CloudFormation removes the repository itself.
+    for (;;) {
+      const { imageIds = [] } = aws(['ecr', 'list-images', '--repository-name', repository, '--max-results', '100', '--no-paginate']);
+      const digests = [...new Set(imageIds.map(image => image.imageDigest))];
+      if (!digests.length) break;
+      const { failures = [] } = aws(['ecr', 'batch-delete-image'], {
+        repositoryName: repository, imageIds: digests.map(imageDigest => ({ imageDigest })),
+      });
+      if (failures.length) throw new Error(JSON.stringify(failures));
+    }
+  } else {
+    const target = { Bucket: bucket, ExpectedBucketOwner: account };
+    // Re-list from the beginning after each batch to remove versions and delete markers.
+    for (;;) {
+      const page = aws(['s3api', 'list-object-versions', '--no-paginate'], { ...target, MaxKeys: 1000 });
+      const Objects = [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])].map(({ Key, VersionId }) => ({ Key, VersionId }));
+      if (!Objects.length) break;
+      const { Errors = [] } = aws(['s3api', 'delete-objects'], { ...target, Delete: { Objects, Quiet: true } });
+      if (Errors.length) throw new Error(JSON.stringify(Errors));
+    }
+    // Abort any incomplete uploads before removing the now-empty bucket.
+    for (;;) {
+      const { Uploads = [] } = aws(['s3api', 'list-multipart-uploads', '--no-paginate'], { ...target, MaxUploads: 1000 });
+      if (!Uploads.length) break;
+      for (const { Key, UploadId } of Uploads) aws(['s3api', 'abort-multipart-upload'], { ...target, Key, UploadId });
+    }
+    aws(['s3api', 'delete-bucket'], target);
+  }
+} catch (error) {
+  console.error(error.stderr?.trim() || error.message);
+  process.exitCode = 1;
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
+NODE
+}
+
+if [[ -n $toolkit_id ]]; then
+  purge_assets images || fail "Could not empty the dedicated ECR repository $repository."
+  remove_stack "$toolkit_id" "$toolkit_status"
+  purge_assets bucket || fail "CDKToolkit is gone, but $bucket needs manual cleanup in S3."
+  printf 'Removed dedicated CDKToolkit and its staged ZIPs/templates, S3 versions, and ECR assets.\n'
+else
+  printf 'CDKToolkit and its shared assets were not removed.\n'
+fi
+printf 'Done. Local files and AWS account settings were not changed.\n'
