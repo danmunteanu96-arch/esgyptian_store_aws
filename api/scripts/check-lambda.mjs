@@ -21,5 +21,9 @@ const result = await handler({
 }, {});
 
 assert.equal(result.statusCode, 400);
-assert.equal(JSON.parse(result.body).message, 'limit must be between 1 and 100');
+// Check the global filter is active in the deployed artifact, not just in source tests.
+const body = JSON.parse(result.body);
+assert.equal(body.message, 'Invalid request.');
+assert.ok(body.requestId);
+assert.equal(result.headers['x-request-id'], body.requestId);
 console.log('Packaged Lambda startup passed without require(ESM).');

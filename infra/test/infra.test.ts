@@ -1,7 +1,38 @@
-import { App } from 'aws-cdk-lib/core';
+import { App, Stack } from 'aws-cdk-lib/core';
+import { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { Code } from 'aws-cdk-lib/aws-lambda';
 import { InfraStack } from '../lib/infra-stack';
+
+// Access logging must be enabled on the existing HTTP API stage, before Lambda is invoked.
+test('ships dev gateway access logs without adding a second stage', () => {
+  const stack = new InfraStack(new App(), 'TestStack', {
+    productsCode: Code.fromInline('exports.handler = async () => {};'),
+    deploymentEnvironment: 'dev',
+  });
+  const template = Template.fromStack(stack);
+  const previous = new Stack(new App(), 'TestStack');
+  new HttpApi(previous, 'ProductsApi');
+  // Preserve the existing implicit stage's logical ID so logging is an in-place update.
+  expect(template.getResourceId('AWS::ApiGatewayV2::Stage')).toBe(
+    Template.fromStack(previous).getResourceId('AWS::ApiGatewayV2::Stage'),
+  );
+  template.resourceCountIs('AWS::ApiGatewayV2::Stage', 1);
+  template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+    StageName: '$default',
+    AccessLogSettings: {
+      DestinationArn: Match.anyValue(),
+      Format: Match.stringLikeRegexp('\\$context\\.requestId.*\\$context\\.error\\.responseType'),
+    },
+  });
+  template.hasResource('AWS::Logs::LogGroup', {
+    DeletionPolicy: 'Delete',
+    Properties: { RetentionInDays: 7 },
+  });
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Environment: { Variables: Match.objectLike({ APP_ENV: 'dev' }) },
+  });
+});
 
 // Test the generated infrastructure without packaging a NestJS release.
 test('routes product CRUD through a single Lambda to a retained products table', () => {
@@ -22,6 +53,7 @@ test('routes product CRUD through a single Lambda to a retained products table',
         PRODUCTS_TABLE_NAME: Match.anyValue(),
         PRODUCTS_CATALOG_INDEX_NAME: 'ProductsByCatalog',
         PRODUCTS_CATEGORY_INDEX_NAME: 'ProductsByCategory',
+        APP_ENV: 'prod',
       },
     },
   });

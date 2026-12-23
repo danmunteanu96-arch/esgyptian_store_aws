@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER } from '@nestjs/core';
+import { HttpExceptionFilter } from './http/http-exception.filter.js';
 import { ProductsModule } from './products/products.module.js';
 
 // Reject missing deployment configuration before handling requests.
@@ -18,5 +20,7 @@ import { ProductsModule } from './products/products.module.js';
     }),
     ProductsModule,
   ],
+  // Apply one error contract to all HTTP routes and validation failures.
+  providers: [{ provide: APP_FILTER, useClass: HttpExceptionFilter }],
 })
 export class AppModule {}

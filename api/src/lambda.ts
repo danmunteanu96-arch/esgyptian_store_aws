@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { configure } from '@codegenie/serverless-express';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2, Context } from 'aws-lambda';
 import { AppModule } from './app.module.js';
+import { requestContext } from './http/request-context.js';
 
 type AsyncHandler = (event: APIGatewayProxyEventV2, context: Context) => Promise<APIGatewayProxyResultV2>;
 
@@ -24,9 +25,16 @@ let server: ReturnType<typeof bootstrap> | undefined;
 
 // Reuse the initialized Nest application on warm invocations without opening a port.
 export const handler: AsyncHandler = async (event, context) => {
-  server ??= bootstrap().catch((error: unknown) => {
-    server = undefined;
-    throw error;
+  // Take correlation IDs from API Gateway and Lambda, not client-supplied headers.
+  return requestContext.run({
+    requestId: event.requestContext?.requestId,
+    lambdaRequestId: context.awsRequestId,
+    route: event.routeKey,
+  }, async () => {
+    server ??= bootstrap().catch((error: unknown) => {
+      server = undefined;
+      throw error;
+    });
+    return (await server)(event, context);
   });
-  return (await server)(event, context);
 };

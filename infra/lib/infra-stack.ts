@@ -17,8 +17,8 @@ export class InfraStack extends cdk.Stack {
 
     // Compose the storage, runtime, and HTTP layers without nesting their IDs.
     const table = createProductsTable(this, deploymentEnvironment);
-    const handler = createProductsFunction(this, productsCode, table);
-    const api = createProductsApi(this, handler);
+    const handler = createProductsFunction(this, productsCode, table, deploymentEnvironment);
+    const api = createProductsApi(this, handler, deploymentEnvironment);
 
     new cdk.CfnOutput(this, 'ProductsApiUrl', { value: api.apiEndpoint });
   }
