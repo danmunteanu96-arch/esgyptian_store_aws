@@ -1,0 +1,94 @@
+@url = {{$processEnv PRODUCTS_API_URL}}
+@auth = {{$processEnv PRODUCTS_HTTPYAC_AUTH}}
+# Individual requests can use PRODUCT_ID; a full run uses the ID it just created.
+@manualProductId = {{$processEnv PRODUCT_ID}}
+
+### Create a test product
+# @name createProduct
+POST {{url}}/product
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"name":"Smoke Test Phone","priceInCents":29900,"currency":"USD","category":"phones"}
+
+?? status == 201
+
+{{
+  $global.productId = response.parsedBody.id;
+}}
+
+### Read it back
+# @name getProduct
+GET {{url}}/product/{{$global.productId || manualProductId}}
+Authorization: {{auth}}
+
+?? status == 200
+
+### List products
+# @name listProducts
+GET {{url}}/product?limit=2
+Authorization: {{auth}}
+
+?? status == 200
+
+### Query by category (the index can lag briefly)
+# @name listByCategory
+GET {{url}}/product?category=phones&limit=2
+Authorization: {{auth}}
+
+?? status == 200
+
+### Replace the product and remove its category
+# @name replaceProduct
+PUT {{url}}/product/{{$global.productId || manualProductId}}
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"name":"Smoke Test Phone Pro","priceInCents":39900,"currency":"USD"}
+
+?? status == 200
+
+### Fresh read confirms the stored update
+# @name getUpdatedProduct
+GET {{url}}/product/{{$global.productId || manualProductId}}
+Authorization: {{auth}}
+
+?? status == 200
+?? js response.parsedBody.priceInCents == 39900
+
+### Delete the test product
+# @name deleteProduct
+DELETE {{url}}/product/{{$global.productId || manualProductId}}
+Authorization: {{auth}}
+
+?? status == 204
+
+### Verify the product is gone
+# @name getDeletedProduct
+GET {{url}}/product/{{$global.productId || manualProductId}}
+Authorization: {{auth}}
+
+?? status == 404
+
+### Verify PUT cannot recreate it
+# @name replaceDeletedProduct
+PUT {{url}}/product/{{$global.productId || manualProductId}}
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"name":"Must Not Reappear","priceInCents":100,"currency":"USD"}
+
+?? status == 404
+
+### Unknown route: Gateway rejects it without invoking Lambda
+# @name unknownRoute
+GET {{url}}/does-not-exist
+Authorization: {{auth}}
+
+?? status == 404
+
+### Unsigned request: Gateway rejects it without invoking Lambda
+# @name unsignedRequest
+GET {{url}}/product
+
+?? status == 403

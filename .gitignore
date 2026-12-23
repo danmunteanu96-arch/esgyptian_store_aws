@@ -25,3 +25,8 @@ cdk.context.json
 .claude/
 /api/AGENTS.md
 /api/CLAUDE.md
+
+# Local deployment notes and private endpoint request overrides
+/DEPLOY_AND_TEST.md
+/endpoint-tests/*.local.http
+/endpoint-tests/http-client.private.env.json
