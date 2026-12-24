@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.basket.json",
+  "compilerOptions": {
+    "outDir": "./dist/orders"
+  },
+  "include": [
+    "src/orders/main.ts"
+  ]
+}

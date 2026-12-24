@@ -1,9 +1,50 @@
 @url = {{$processEnv PRODUCTS_API_URL}}
 @auth = {{$processEnv PRODUCTS_HTTPYAC_AUTH}}
 @manualProductId = {{$processEnv PRODUCT_ID}}
+@couponCode = {{$processEnv COUPON_CODE}}
+@orderId = {{$processEnv ORDER_ID}}
 
 # DEV ONLY. This suite replaces and clears the signed caller's basket.
-# A full run reuses its new product ID. For individual requests, export PRODUCT_ID.
+# Run named requests from the deploy guide; order creation is asynchronous.
+
+### Create one 20% coupon (requires the configured coupon admin)
+# @name createCoupon
+POST {{url}}/coupons
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"quantity":1,"percentage":20,"minimumSpend":{"currency":"USD","amountInCents":5000}}
+
+?? status == 201
+?? js response.parsedBody.items.length == 1
+?? js response.parsedBody.items[0].percentage == 20
+?? js response.parsedBody.items[0].minimumSpend.amountInCents == 5000
+
+### Read the coupon (admin)
+# @name getCoupon
+GET {{url}}/coupons/{{couponCode}}
+Authorization: {{auth}}
+
+?? status == 200
+?? js response.parsedBody.percentage == 20
+
+### List coupons (admin; nextCursor if more exist)
+# @name listCoupons
+GET {{url}}/coupons
+Authorization: {{auth}}
+
+?? status == 200
+
+### Update the coupon to 25% after checkout (admin)
+# @name updateCoupon
+PUT {{url}}/coupons/{{couponCode}}
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"percentage":25}
+
+?? status == 200
+?? js response.parsedBody.percentage == 25
 
 ### 1. Create a $25.00 test product
 # @name createBasketProduct
@@ -19,6 +60,35 @@ Content-Type: application/json
 {{
   $global.basketProductId = response.parsedBody.id;
 }}
+
+### Save one unit below the $50 USD minimum
+# @name saveBelowMinimum
+PUT {{url}}/basket
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"items":[{"productId":"{{$global.basketProductId || manualProductId}}","quantity":1}]}
+
+?? status == 200
+?? js response.parsedBody.totalPriceInCents == 2500
+
+### A valid coupon is ineligible below its minimum
+# @name rejectBelowMinimum
+POST {{url}}/basket/checkout
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"couponCode":"{{couponCode}}"}
+
+?? status == 422
+
+### A fresh read confirms the rejected checkout did not consume the basket
+# @name readBelowMinimumBasket
+GET {{url}}/basket
+Authorization: {{auth}}
+
+?? status == 200
+?? js response.parsedBody.totalPriceInCents == 2500
 
 ### 2. Save two units (client sends no prices)
 # @name saveBasket
@@ -57,28 +127,42 @@ Content-Type: application/json
 ?? status == 422
 ?? js response.parsedBody.requestId.length > 0
 
-### 5. Apply the 20% dev coupon and submit checkout to EventBridge
-# @name checkoutTest20
+### 5. Apply the stored coupon and submit checkout to EventBridge
+# @name checkoutWithCoupon
 POST {{url}}/basket/checkout
 Authorization: {{auth}}
 Content-Type: application/json
 
-{"couponCode":"TEST20"}
+{"couponCode":"{{couponCode}}"}
 
 ?? status == 202
 ?? js response.parsedBody.eventId.length > 0
+?? js response.parsedBody.orderId.length > 0
 
-### 6. Fresh read proves the discounted total was persisted
+### 6. The checked-out basket no longer exists
 # @name readBasketAfterCheckout
 GET {{url}}/basket
 Authorization: {{auth}}
 
+?? status == 404
+
+### Read the order once SQS has been processed (retry briefly if this is initially 404)
+# @name getOrder
+GET {{url}}/orders/{{orderId}}
+Authorization: {{auth}}
+
 ?? status == 200
-?? js response.parsedBody.couponCode == TEST20
 ?? js response.parsedBody.currency == USD
 ?? js response.parsedBody.subtotalInCents == 5000
 ?? js response.parsedBody.discountInCents == 1000
 ?? js response.parsedBody.totalPriceInCents == 4000
+
+### List only the signed caller's orders
+# @name listOrders
+GET {{url}}/orders
+Authorization: {{auth}}
+
+?? status == 200
 
 ### 7. Gateway rejects an unsigned request (save apigw-requestid for Gateway logs)
 # @name rejectUnsignedBasket
@@ -86,7 +170,7 @@ GET {{url}}/basket
 
 ?? status == 403
 
-### 8. Clear the test caller's basket
+### Recovery: clear a left-over basket after an interrupted run only
 # @name clearBasket
 PUT {{url}}/basket
 Authorization: {{auth}}
@@ -98,7 +182,7 @@ Content-Type: application/json
 ?? js response.parsedBody.items.length == 0
 ?? js response.parsedBody.totalPriceInCents == 0
 
-### 9. Empty baskets cannot check out
+### An explicitly emptied basket cannot check out
 # @name rejectEmptyCheckout
 POST {{url}}/basket/checkout
 Authorization: {{auth}}
@@ -108,6 +192,13 @@ Authorization: {{auth}}
 ### 10. Delete the test product
 # @name deleteBasketProduct
 DELETE {{url}}/product/{{$global.basketProductId || manualProductId}}
+Authorization: {{auth}}
+
+?? status == 204
+
+### Delete the temporary coupon (admin)
+# @name deleteCoupon
+DELETE {{url}}/coupons/{{couponCode}}
 Authorization: {{auth}}
 
 ?? status == 204

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { couponCodeSchema } from '../commerce/coupon.js';
 
 // Only the server can set the owner, prices, totals, and timestamps.
 export const basketInputSchema = z.strictObject({
@@ -21,12 +22,7 @@ export const basketInputSchema = z.strictObject({
 
 export const basketCheckoutSchema = z
   .strictObject({
-    couponCode: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/)
-      .transform((code) => code.toUpperCase())
-      .optional(),
+    couponCode: couponCodeSchema.optional(),
   })
   .default({});
 export type BasketCheckoutInput = z.infer<typeof basketCheckoutSchema>;

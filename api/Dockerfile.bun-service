@@ -1,0 +1,23 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig*.json ./
+COPY src/ ./src/
+ARG SERVICE
+RUN npm run "build:$SERVICE"
+
+FROM node:24-bookworm-slim AS runtime-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
+FROM public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0 AS adapter
+FROM oven/bun:1.5.0
+ARG SERVICE
+WORKDIR /app
+COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter
+COPY --from=build /app/package.json ./
+COPY --from=runtime-deps /app/node_modules ./node_modules
+COPY --from=build /app/dist/${SERVICE} ./dist
+ENTRYPOINT ["bun"]

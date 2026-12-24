@@ -8,6 +8,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { ProductItem } from './product-item.model.js';
 import type { Product } from './products.schema.js';
 
 const CATALOG = 'PRODUCT';
@@ -25,10 +26,11 @@ export class ProductsRepository {
 
   async create(product: Product): Promise<Product> {
     // Store the catalog key so new products are included in the list index.
+    const item: ProductItem = { ...product, catalog: CATALOG };
     await this.client.send(
       new PutCommand({
         TableName: this.tableName,
-        Item: { ...product, catalog: CATALOG },
+        Item: item,
         ConditionExpression: 'attribute_not_exists(id)',
       }),
     );

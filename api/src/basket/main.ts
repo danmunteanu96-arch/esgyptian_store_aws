@@ -1,7 +1,7 @@
 import { ConsoleLogger, StandardSchemaValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { BasketAppModule } from './basket-app.module.js';
-import { bindBasketContext } from './basket-context.js';
+import { bindAwsContext } from '../http/aws-context.js';
 
 // Tests import the factory to use the same middleware and validation as Lambda.
 export async function createBasketApp() {
@@ -9,7 +9,7 @@ export async function createBasketApp() {
     abortOnError: false,
     logger: new ConsoleLogger({ json: true }),
   });
-  app.use(bindBasketContext);
+  app.use(bindAwsContext);
   app.useGlobalPipes(new StandardSchemaValidationPipe());
   return app;
 }

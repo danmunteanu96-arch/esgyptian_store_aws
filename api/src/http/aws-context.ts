@@ -1,22 +1,27 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { requestContext } from '../http/request-context.js';
+import { ownerIdSchema } from '../commerce/checkout-event.js';
+import { requestContext } from './request-context.js';
 
-export interface BasketRequest extends IncomingMessage {
-  basketOwnerId?: string;
+export interface AwsRequest extends IncomingMessage {
+  ownerId?: string;
+  callerArn?: string;
 }
+
 interface GatewayContext {
   requestId?: string;
   routeKey?: string;
-  authorizer?: { iam?: { accountId?: string; userId?: string } };
+  authorizer?: {
+    iam?: { accountId?: string; userId?: string; userArn?: string };
+  };
 }
 interface LambdaContext {
   requestId?: string;
   request_id?: string;
 }
 
-// Lambda Web Adapter overwrites these headers with the invocation context.
-export function bindBasketContext(
-  request: BasketRequest,
+// Only expose explicit API Gateway routes; Lambda Web Adapter supplies the context.
+export function bindAwsContext(
+  request: AwsRequest,
   _response: ServerResponse,
   next: () => void,
 ): void {
@@ -27,13 +32,12 @@ export function bindBasketContext(
     request.headers['x-amzn-lambda-context'],
   );
   const iam = gateway?.authorizer?.iam;
-  if (
-    typeof iam?.accountId === 'string' &&
-    /^\d{12}$/.test(iam.accountId) &&
-    typeof iam.userId === 'string' &&
-    /^[A-Za-z0-9+=,.@_:/-]{1,256}$/.test(iam.userId)
-  ) {
-    request.basketOwnerId = iam.accountId + ':' + iam.userId;
+  if (typeof iam?.accountId === 'string' && typeof iam.userId === 'string') {
+    const owner = ownerIdSchema.safeParse(iam.accountId + ':' + iam.userId);
+    if (owner.success) {
+      request.ownerId = owner.data;
+      if (typeof iam.userArn === 'string') request.callerArn = iam.userArn;
+    }
   }
   requestContext.run(
     {

@@ -26,4 +26,4 @@ const body = JSON.parse(result.body);
 assert.equal(body.message, 'Invalid request.');
 assert.ok(body.requestId);
 assert.equal(result.headers['x-request-id'], body.requestId);
-console.log('Packaged Lambda startup passed without require(ESM).');
+console.log('Packaged Products startup passed without require(ESM).');

@@ -14,20 +14,20 @@ import {
   type BasketInput,
 } from './basket.schema.js';
 import { BasketService } from './basket.service.js';
-import { BasketOwner } from './decorators/basket-owner.decorator.js';
+import { IamOwner } from '../http/decorators/iam-owner.decorator.js';
 
 @Controller('basket')
 export class BasketController {
   constructor(private readonly baskets: BasketService) {}
 
   @Get()
-  read(@BasketOwner() ownerId: string) {
+  read(@IamOwner() ownerId: string) {
     return this.baskets.read(ownerId);
   }
 
   @Put()
   save(
-    @BasketOwner() ownerId: string,
+    @IamOwner() ownerId: string,
     @Body({ schema: basketInputSchema }) input: BasketInput,
   ) {
     return this.baskets.save(ownerId, input);
@@ -36,7 +36,7 @@ export class BasketController {
   @Post('checkout')
   @HttpCode(HttpStatus.ACCEPTED)
   checkout(
-    @BasketOwner() ownerId: string,
+    @IamOwner() ownerId: string,
     @Body({ schema: basketCheckoutSchema }) input: BasketCheckoutInput,
   ) {
     return this.baskets.checkout(ownerId, input);

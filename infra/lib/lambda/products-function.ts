@@ -1,4 +1,4 @@
-import { Duration } from 'aws-cdk-lib/core';
+import { Duration, RemovalPolicy } from 'aws-cdk-lib/core';
 import { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
@@ -16,6 +16,7 @@ export function createProductsFunction(scope: Construct, code: Code, table: ITab
     timeout: Duration.seconds(10),
     logGroup: new LogGroup(scope, 'ProductsLogGroup', {
       retention: RetentionDays.ONE_MONTH,
+      removalPolicy: environment === 'dev' ? RemovalPolicy.DESTROY : RemovalPolicy.RETAIN,
     }),
     environment: {
       APP_ENV: environment,

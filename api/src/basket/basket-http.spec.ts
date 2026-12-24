@@ -1,10 +1,12 @@
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
+import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import {
   EventBridgeClient,
   PutEventsCommand,
 } from '@aws-sdk/client-eventbridge';
 import {
   BatchGetCommand,
+  DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
@@ -26,15 +28,22 @@ const priced = {
 };
 const ddb =
   jest.fn<
-    (command: BatchGetCommand | GetCommand | PutCommand) => Promise<unknown>
+    (
+      command: BatchGetCommand | GetCommand | PutCommand | DeleteCommand,
+    ) => Promise<unknown>
   >();
 const events = jest.fn<(command: PutEventsCommand) => Promise<unknown>>();
+const invoke = jest.fn<(command: InvokeCommand) => Promise<unknown>>();
 let app: INestApplication;
 let url: string;
 
 beforeAll(async () => {
   process.env.APP_ENV = 'prod';
   process.env.BASKET_TABLE_NAME = 'baskets';
+  process.env.COUPON_EVALUATOR_FUNCTION_NAME = 'coupon-evaluator';
+  jest
+    .spyOn(LambdaClient.prototype, 'send')
+    .mockImplementation(invoke as typeof LambdaClient.prototype.send);
   process.env.PRODUCTS_TABLE_NAME = 'products';
   process.env.BASKET_EVENT_BUS_NAME = 'basket-events';
   jest
@@ -52,6 +61,7 @@ beforeAll(async () => {
 beforeEach(() => {
   ddb.mockReset();
   events.mockReset();
+  invoke.mockReset();
 });
 afterAll(async () => {
   await app?.close();
@@ -207,145 +217,108 @@ test('prices one basket in a batch on write and reads the snapshot with one get'
   });
 });
 
-test.each([false, true])(
-  'persists TEST20 before publishing (previously discounted: %s)',
-  async (previouslyDiscounted) => {
-    const settings = app.get(ConfigService);
-    const get = settings.get.bind(settings);
-    const config = jest
-      .spyOn(settings, 'get')
-      .mockImplementation((key) => (key === 'APP_ENV' ? 'dev' : get(key)));
-    try {
-      // Retrying with the same code shouldn't stack the discount.
-      ddb
-        .mockResolvedValueOnce({
-          Item: {
-            ...priced,
-            ...(previouslyDiscounted
-              ? {
-                  subtotalInCents: 2500,
-                  discountInCents: 500,
-                  totalPriceInCents: 2000,
-                  couponCode: 'TEST20',
-                }
-              : {}),
-          },
-        })
-        .mockResolvedValueOnce({});
-      events.mockImplementationOnce(async () => {
-        expect(ddb.mock.calls[1][0]).toBeInstanceOf(PutCommand);
-        return { FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] };
-      });
-      const checkout = await request('POST', '/basket/checkout', {
-        couponCode: 'test20',
-      });
-      expect(checkout.status).toBe(202);
-      const totals = {
-        subtotalInCents: 2500,
-        discountInCents: 500,
-        totalPriceInCents: 2000,
-        couponCode: 'TEST20',
-      };
-      const write = (ddb.mock.calls[1][0] as PutCommand).input;
-      expect(write).toMatchObject({
-        TableName: 'baskets',
-        Item: { ownerId, ...totals },
-        ConditionExpression: '#updatedAt = :expected',
-      });
-      expect(
-        JSON.parse(events.mock.calls[0][0].input.Entries![0].Detail!),
-      ).toMatchObject(totals);
-      ddb.mockResolvedValueOnce({ Item: write.Item });
-      expect(await (await request('GET', '/basket')).json()).toMatchObject(
-        totals,
-      );
-      expect(ddb.mock.calls.map(([cmd]) => cmd.constructor)).toEqual([
-        GetCommand,
-        PutCommand,
-        GetCommand,
-      ]);
-    } finally {
-      config.mockRestore();
-    }
+test('evaluates the saved subtotal, publishes the frozen total, then consumes the basket', async () => {
+  ddb
+    .mockResolvedValueOnce({ Item: priced })
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({});
+  invoke.mockResolvedValueOnce({
+    StatusCode: 200,
+    Payload: Buffer.from(JSON.stringify({ eligible: true, percentage: 20 })),
+  });
+  events.mockImplementationOnce(async () => {
+    expect(ddb).toHaveBeenCalledTimes(2);
+    return { FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] };
+  });
+  const response = await request('POST', '/basket/checkout', {
+    couponCode: 'example',
+  });
+  expect(response.status).toBe(202);
+  const { orderId } = await response.json();
+  expect(invoke.mock.calls[0][0].input.FunctionName).toBe('coupon-evaluator');
+  expect(
+    JSON.parse(
+      Buffer.from(
+        invoke.mock.calls[0][0].input.Payload as Uint8Array,
+      ).toString(),
+    ),
+  ).toEqual({
+    couponCode: 'EXAMPLE',
+    currency: 'USD',
+    subtotalInCents: 2500,
+  });
+  expect(ddb.mock.calls[2][0]).toBeInstanceOf(DeleteCommand);
+  expect(
+    JSON.parse(events.mock.calls[0][0].input.Entries![0].Detail!),
+  ).toMatchObject({
+    checkoutId: orderId,
+    subtotalInCents: 2500,
+    discountInCents: 500,
+    totalPriceInCents: 2000,
+  });
+  expect((await request('GET', '/basket')).status).toBe(404);
+});
+
+test.each([
+  [{ StatusCode: 200, Payload: Buffer.from('{"eligible":false}') }, 422],
+  [
+    { StatusCode: 200, FunctionError: 'Unhandled', Payload: Buffer.from('{}') },
+    503,
+  ],
+  [
+    {
+      StatusCode: 200,
+      Payload: Buffer.from('{"eligible":true,"percentage":200}'),
+    },
+    503,
+  ],
+])(
+  'invalid or unavailable evaluator results leave the basket unchanged',
+  async (result, status) => {
+    ddb.mockResolvedValueOnce({ Item: priced });
+    invoke.mockResolvedValueOnce(result);
+    expect(
+      (await request('POST', '/basket/checkout', { couponCode: 'MISSING' }))
+        .status,
+    ).toBe(status);
+    expect(ddb).toHaveBeenCalledTimes(1);
+    expect(events).not.toHaveBeenCalled();
   },
 );
 
-test('rejects test coupons in prod and unknown codes in dev without writing or publishing', async () => {
+test('a failed publish leaves the frozen checkout intact for retry', async () => {
+  ddb.mockResolvedValueOnce({ Item: priced }).mockResolvedValueOnce({});
+  events.mockResolvedValueOnce({
+    FailedEntryCount: 1,
+    Entries: [{ ErrorCode: 'InternalFailure' }],
+  });
+  expect((await request('POST', '/basket/checkout')).status).toBe(502);
   expect(
-    (await request('POST', '/basket/checkout', { couponCode: 'TEST20' }))
-      .status,
-  ).toBe(422);
-  const settings = app.get(ConfigService);
-  const get = settings.get.bind(settings);
-  const config = jest
-    .spyOn(settings, 'get')
-    .mockImplementation((key) => (key === 'APP_ENV' ? 'dev' : get(key)));
-  try {
-    expect(
-      (await request('POST', '/basket/checkout', { couponCode: 'OTHER' }))
-        .status,
-    ).toBe(422);
-  } finally {
-    config.mockRestore();
-  }
-  expect(
-    (await request('POST', '/basket/checkout', { discountInCents: 1 })).status,
-  ).toBe(400);
-  expect(
-    (await request('PUT', '/basket', { items, couponCode: 'TEST20' })).status,
-  ).toBe(400);
-  expect(ddb).not.toHaveBeenCalled();
-  expect(events).not.toHaveBeenCalled();
-});
-
-test('does not publish if a newer basket prevents saving the payable total', async () => {
-  const settings = app.get(ConfigService);
-  const get = settings.get.bind(settings);
-  const config = jest
-    .spyOn(settings, 'get')
-    .mockImplementation((key) => (key === 'APP_ENV' ? 'dev' : get(key)));
-  try {
-    ddb
-      .mockResolvedValueOnce({ Item: priced })
-      .mockRejectedValueOnce(
-        new ConditionalCheckFailedException({
-          message: 'Basket changed',
-          $metadata: {},
-        }),
-      );
-    expect(
-      (await request('POST', '/basket/checkout', { couponCode: 'TEST20' }))
-        .status,
-    ).toBe(409);
-    expect(events).not.toHaveBeenCalled();
-  } finally {
-    config.mockRestore();
-  }
-});
-
-test('checkout without a code clears a previous test discount', async () => {
-  ddb
-    .mockResolvedValueOnce({
-      Item: {
-        ...priced,
-        subtotalInCents: 2500,
-        discountInCents: 500,
-        totalPriceInCents: 2000,
-        couponCode: 'TEST20',
-      },
-    })
-    .mockResolvedValueOnce({});
+    ddb.mock.calls.some(([command]) => command instanceof DeleteCommand),
+  ).toBe(false);
+  const frozen = (ddb.mock.calls[1][0] as PutCommand).input.Item;
+  expect(frozen).toHaveProperty('checkout');
+  ddb.mockResolvedValueOnce({ Item: frozen }).mockResolvedValueOnce({});
   events.mockResolvedValueOnce({
     FailedEntryCount: 0,
-    Entries: [{ EventId: 'event-1' }],
+    Entries: [{ EventId: 'accepted' }],
   });
   expect((await request('POST', '/basket/checkout')).status).toBe(202);
-  const write = (ddb.mock.calls[1][0] as PutCommand).input.Item;
-  expect(write).toMatchObject({ discountInCents: 0, totalPriceInCents: 2500 });
-  expect(write).not.toHaveProperty('couponCode');
-  expect(
-    JSON.parse(events.mock.calls[0][0].input.Entries![0].Detail!),
-  ).toMatchObject({ discountInCents: 0, totalPriceInCents: 2500 });
+  expect(events.mock.calls[0][0].input.Entries![0].Detail).toBe(
+    events.mock.calls[1][0].input.Entries![0].Detail,
+  );
+});
+
+test('a concurrent save blocks a stale checkout from being published', async () => {
+  ddb.mockResolvedValueOnce({ Item: priced }).mockRejectedValueOnce(
+    new ConditionalCheckFailedException({
+      message: 'changed',
+      $metadata: {},
+    }),
+  );
+  expect((await request('POST', '/basket/checkout')).status).toBe(409);
+  expect(events).not.toHaveBeenCalled();
 });
 
 test('rejects missing products, mixed currency, and unsafe totals before saving', async () => {
@@ -478,49 +451,8 @@ test('rejects invalid items, spoofed owner fields, and missing IAM context befor
   expect(ddb).not.toHaveBeenCalled();
 });
 
-test('publishes saved prices at checkout only when EventBridge confirms the entry', async () => {
-  ddb.mockResolvedValueOnce({ Item: priced });
-  events.mockResolvedValueOnce({
-    FailedEntryCount: 0,
-    Entries: [{ EventId: 'event-1' }],
-  });
-  const accepted = await request('POST', '/basket/checkout');
-  expect(accepted.status).toBe(202);
-  expect(await accepted.json()).toEqual({ eventId: 'event-1' });
-  const entry = events.mock.calls[0][0].input.Entries?.[0];
-  expect(entry).toMatchObject({
-    EventBusName: 'basket-events',
-    Source: 'basket',
-    DetailType: 'place_order',
-  });
-  expect(JSON.parse(entry!.Detail!)).toEqual({
-    version: 1,
-    checkoutId: expect.any(String),
-    ownerId,
-    items: priced.items,
-    currency: 'USD',
-    totalPriceInCents: 2500,
-  });
-
-  ddb.mockResolvedValueOnce({ Item: priced });
-  events.mockResolvedValueOnce({
-    FailedEntryCount: 1,
-    Entries: [
-      { ErrorCode: 'InternalFailure', ErrorMessage: 'upstream detail' },
-    ],
-  });
-  const rejected = await request('POST', '/basket/checkout');
-  expect(rejected.status).toBe(502);
-  expect(await rejected.text()).not.toContain('upstream detail');
-
-  ddb.mockResolvedValueOnce({ Item: priced });
-  events.mockResolvedValueOnce({ FailedEntryCount: 0, Entries: [] });
-  expect((await request('POST', '/basket/checkout')).status).toBe(502);
-
-  ddb.mockResolvedValueOnce({ Item: { items: [], updatedAt } });
+test('empty baskets cannot check out', async () => {
+  ddb.mockResolvedValueOnce({ Item: { ...priced, items: [] } });
   expect((await request('POST', '/basket/checkout')).status).toBe(409);
-  expect(events).toHaveBeenCalledTimes(3);
-  expect(
-    ddb.mock.calls.every(([command]) => command instanceof GetCommand),
-  ).toBe(true);
+  expect(events).not.toHaveBeenCalled();
 });
