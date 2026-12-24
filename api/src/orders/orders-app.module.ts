@@ -11,7 +11,7 @@ export class OrdersAppModule {
   static forRole(role: 'api' | 'worker'): DynamicModule {
     return {
       module: OrdersAppModule,
-      imports: [BunRuntimeModule.forTable('ORDERS_TABLE_NAME')],
+      imports: [BunRuntimeModule.withRequiredTable('ORDERS_TABLE_NAME')],
       controllers: [ReadinessController, role === 'api' ? OrdersController : OrderEventsController],
       providers: [OrderRepository, OrdersService],
     };

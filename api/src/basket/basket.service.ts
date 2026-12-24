@@ -3,9 +3,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
-  UnprocessableEntityException,
 } from '@nestjs/common';
-import type { CheckoutEvent } from '../commerce/checkout-event.js';
+import { createCheckoutEvent, type CheckoutEvent } from '../service-messages/checkout-event.js';
+import { priceBasket } from './price-basket.js';
 import { BasketRepository } from './basket.repository.js';
 import type {
   Basket,
@@ -15,14 +15,14 @@ import type {
 } from './basket.schema.js';
 import { CheckoutPublisher } from './checkout.publisher.js';
 import { CouponLookup } from './coupon-lookup.js';
-import { ProductPricesRepository } from './product-prices.repository.js';
+import { ProductPricesClient } from './product-prices.client.js';
 
 @Injectable()
 export class BasketService {
   constructor(
     private readonly baskets: BasketRepository,
     private readonly checkoutPublisher: CheckoutPublisher,
-    private readonly productPrices: ProductPricesRepository,
+    private readonly productPrices: ProductPricesClient,
     private readonly coupons: CouponLookup,
   ) {}
 
@@ -30,42 +30,7 @@ export class BasketService {
     const prices = await this.productPrices.read(
       input.items.map((item) => item.productId),
     );
-    let currency: string | null = null;
-    let subtotalInCents = 0;
-
-    // A basket has one currency, and all arithmetic stays in exact integer cents.
-    const items = input.items.map((item) => {
-      const price = prices.get(item.productId);
-      if (!price) throw new UnprocessableEntityException('Product not found');
-      if (currency !== null && currency !== price.currency) {
-        throw new UnprocessableEntityException('Basket must use one currency');
-      }
-      currency = price.currency;
-      const lineTotalInCents = price.unitPriceInCents * item.quantity;
-      subtotalInCents += lineTotalInCents;
-      if (
-        !Number.isSafeInteger(lineTotalInCents) ||
-        !Number.isSafeInteger(subtotalInCents)
-      ) {
-        throw new UnprocessableEntityException(
-          'Basket total exceeds the supported range',
-        );
-      }
-      return {
-        ...item,
-        unitPriceInCents: price.unitPriceInCents,
-        lineTotalInCents,
-      };
-    });
-
-    const basket = {
-      items,
-      currency,
-      subtotalInCents,
-      discountInCents: 0,
-      totalPriceInCents: subtotalInCents,
-      updatedAt: new Date().toISOString(),
-    };
+    const basket = priceBasket(input.items, prices, new Date().toISOString());
     await this.baskets.save(ownerId, basket);
     return basket;
   }
@@ -92,43 +57,56 @@ export class BasketService {
       throw new ConflictException('Save the basket again before checkout');
     }
 
-    let checkout = basket.checkout;
-    if (checkout && checkout.couponCode !== couponCode) {
-      throw new ConflictException(
-        'Retry with the original coupon or save a new basket',
-      );
-    }
-
-    if (!checkout) {
-      const subtotalInCents =
-        basket.subtotalInCents ?? basket.totalPriceInCents;
-      const percentage = couponCode
-        ? await this.coupons.percentage({
-            couponCode,
-            currency: basket.currency,
-            subtotalInCents,
-          })
-        : 0;
-      // Freeze the amount and order ID before publishing so retries cannot change the order.
-      const discountInCents = Number(
-        (BigInt(subtotalInCents) * BigInt(percentage)) / 100n,
-      );
-      checkout = {
-        version: 1,
-        checkoutId: randomUUID(),
-        ownerId,
-        items: basket.items,
-        currency: basket.currency,
-        subtotalInCents,
-        discountInCents,
-        totalPriceInCents: subtotalInCents - discountInCents,
-        ...(couponCode ? { couponCode } : {}),
-      } satisfies CheckoutEvent;
-      await this.baskets.freeze(ownerId, basket, checkout);
-    }
+    const checkout = basket.checkout
+      ? this.resumeCheckout(basket.checkout, couponCode)
+      : await this.startCheckout(ownerId, basket, basket.currency, couponCode);
 
     const eventId = await this.checkoutPublisher.publish(checkout);
     await this.baskets.consume(ownerId, checkout.checkoutId);
     return { orderId: checkout.checkoutId, eventId };
+  }
+
+  private resumeCheckout(
+    pending: CheckoutEvent,
+    couponCode?: string,
+  ): CheckoutEvent {
+    if (pending.couponCode !== couponCode)
+      throw new ConflictException(
+        'Retry with the original coupon or save a new basket',
+      );
+    return pending;
+  }
+
+  private async startCheckout(
+    ownerId: string,
+    basket: PricedBasket,
+    currency: string,
+    couponCode?: string,
+  ) {
+    const subtotalInCents = basket.subtotalInCents ?? basket.totalPriceInCents;
+    const percentage = couponCode
+      ? await this.coupons.percentage({
+          couponCode,
+          currency,
+          subtotalInCents,
+        })
+      : 0;
+    // Freeze the amount and order ID before publishing so retries cannot change the order.
+    const discountInCents = Number(
+      (BigInt(subtotalInCents) * BigInt(percentage)) / 100n,
+    );
+    const checkout = createCheckoutEvent({
+      checkoutId: randomUUID(),
+      ownerId,
+      items: basket.items,
+      currency,
+      subtotalInCents,
+      discountInCents,
+      totalPriceInCents: subtotalInCents - discountInCents,
+      ...(couponCode ? { couponCode } : {}),
+    });
+
+    await this.baskets.recordPendingCheckout(ownerId, basket, checkout);
+    return checkout;
   }
 }

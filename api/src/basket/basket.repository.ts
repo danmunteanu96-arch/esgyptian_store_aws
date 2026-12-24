@@ -8,13 +8,32 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { ConflictException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { CheckoutEvent } from '../commerce/checkout-event.js';
+import type { CheckoutEvent } from '../service-messages/checkout-event.js';
 import type { Basket, PricedBasket } from './basket.schema.js';
 
-import type { BasketItemRecord } from './basket-item.model.js';
+import {
+  parseBasketRecord,
+  type BasketItemRecord,
+} from './basket-item.model.js';
 
 type CheckoutState = Partial<Pick<BasketItemRecord, 'revision' | 'checkout'>>;
 type StoredBasket = Basket & CheckoutState;
+
+// Compare the version we read before recording the pending order. Old baskets
+// have a timestamp instead of a revision; never let them match a newer revision.
+function unchangedBasket(basket: PricedBasket & CheckoutState) {
+  if (basket.revision)
+    return {
+      condition: '#revision = :expected',
+      names: { '#revision': 'revision' } as Record<string, string>,
+      expected: basket.revision,
+    };
+  return {
+    condition: 'attribute_not_exists(#revision) AND #updatedAt = :expected',
+    names: { '#revision': 'revision', '#updatedAt': 'updatedAt' },
+    expected: basket.updatedAt,
+  };
+}
 
 @Injectable()
 export class BasketRepository {
@@ -41,27 +60,24 @@ export class BasketRepository {
     );
   }
 
-  async freeze(
+  async recordPendingCheckout(
     ownerId: string,
     basket: PricedBasket & CheckoutState,
     checkout: CheckoutEvent,
   ): Promise<void> {
+    const version = unchangedBasket(basket);
     try {
       await this.client.send(
         new PutCommand({
           TableName: this.table,
           Item: { ownerId, ...basket, checkout },
-          ConditionExpression: basket.revision
-            ? '#revision = :expected AND attribute_not_exists(#checkout)'
-            : 'attribute_not_exists(#revision) AND #updatedAt = :expected AND attribute_not_exists(#checkout)',
+          ConditionExpression:
+            version.condition + ' AND attribute_not_exists(#checkout)',
           ExpressionAttributeNames: {
-            '#revision': 'revision',
+            ...version.names,
             '#checkout': 'checkout',
-            ...(!basket.revision && { '#updatedAt': 'updatedAt' }),
           },
-          ExpressionAttributeValues: {
-            ':expected': basket.revision ?? basket.updatedAt,
-          },
+          ExpressionAttributeValues: { ':expected': version.expected },
         }),
       );
     } catch (error) {
@@ -97,7 +113,6 @@ export class BasketRepository {
       }),
     );
     if (!Item) return undefined;
-    const { ownerId: _owner, ...basket } = Item;
-    return basket as StoredBasket;
+    return parseBasketRecord(Item, ownerId);
   }
 }

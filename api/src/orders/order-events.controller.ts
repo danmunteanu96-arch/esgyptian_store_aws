@@ -1,6 +1,6 @@
 import { Body, Controller, HttpCode, Post } from '@nestjs/common';
 import { z } from 'zod';
-import { checkoutEventSchema } from '../commerce/checkout-event.js';
+import { checkoutEventSchema } from '../service-messages/checkout-event.js';
 import { OrdersService } from './orders.service.js';
 
 const sqsBody = z.object({

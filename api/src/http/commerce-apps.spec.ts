@@ -209,6 +209,31 @@ test('Orders detail and pagination use the IAM owner in the key', async () => {
   ).toBe(400);
 });
 
+test.each(['orders', 'coupons'])('%s list validates limit and resumes from cursor', async route => {
+  const base = route === 'orders' ? ordersApi : couponsApi;
+  const user = route === 'orders' ? shopper : admin;
+  const cursor = route === 'orders' ? id : coupon.code;
+  send.mockResolvedValue({ Items: [] });
+  for (const invalid of ['0', '101', '1.2', 'abc']) {
+    expect((await call(base, '/' + route + '?limit=' + invalid, 'GET', undefined, user)).status).toBe(400);
+  }
+  expect(send).not.toHaveBeenCalled();
+  await call(base, '/' + route, 'GET', undefined, user);
+  expect((send.mock.calls[0][0] as QueryCommand).input.Limit).toBe(25);
+  await call(base, '/' + route + '?limit=3&cursor=' + cursor, 'GET', undefined, user);
+  expect((send.mock.calls[1][0] as QueryCommand).input).toMatchObject({
+    Limit: 3, ExclusiveStartKey: route === 'orders'
+      ? { ownerId: detail.ownerId, orderId: id } : { scope: 'coupons', code: coupon.code },
+  });
+});
+
+test('missing coupon on delete is 404, unexpected storage failure is not', async () => {
+  send.mockRejectedValueOnce(new ConditionalCheckFailedException({ $metadata: {}, message: 'absent' }))
+    .mockRejectedValueOnce(new Error('storage unavailable'));
+  expect((await call(couponsApi, '/coupons/EXAMPLE', 'DELETE', undefined, admin)).status).toBe(404);
+  expect((await call(couponsApi, '/coupons/EXAMPLE', 'DELETE', undefined, admin)).status).toBe(500);
+});
+
 test('coupon management is admin-only and creates distinct codes atomically', async () => {
   const input = {
     quantity: 2,

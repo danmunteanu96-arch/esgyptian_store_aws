@@ -2,7 +2,7 @@
 
 NestJS runs in one Node.js 24 Lambda behind an API Gateway HTTP API. CDK infrastructure lives in `../infra`. Develop against the AWS dev stack; no local HTTP server or emulator is required.
 
-- `src/lambda.ts` initializes Nest once per execution environment and adapts API Gateway HTTP API v2 events.
+- `src/products/lambda.ts` initializes Nest once per execution environment and adapts API Gateway HTTP API v2 events.
 - `src/products/` owns the HTTP and DynamoDB code. `GET /product` queries the catalog index; `GET /product?category=phones` queries the category index instead. Both accept `limit` (1–100, default 25) and `cursor`. Neither uses `Scan`.
 - CDK injects the table and index names. Lambda uses its execution role for credentials. Both indexes are eventually consistent; uncategorized products appear only in the catalog index.
 

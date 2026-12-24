@@ -7,7 +7,7 @@ import { HttpExceptionFilter } from './http-exception.filter.js';
 
 @Module({})
 export class BunRuntimeModule {
-  static forTable(tableEnv: string): DynamicModule {
+  static withRequiredTable(tableEnv: string): DynamicModule {
     return {
       module: BunRuntimeModule,
       imports: [

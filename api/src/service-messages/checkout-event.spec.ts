@@ -21,6 +21,7 @@ const snapshot = {
 };
 
 test('parses message shape separately from checking its totals', () => {
+  expect(checkoutEventSchema.safeParse({ ...snapshot, version: 2 }).success).toBe(false);
   expect(hasConsistentTotals(checkoutEventSchema.parse(snapshot))).toBe(true);
   expect(
     hasConsistentTotals(

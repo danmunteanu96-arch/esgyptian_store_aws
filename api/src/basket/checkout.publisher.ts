@@ -4,7 +4,7 @@ import {
 } from '@aws-sdk/client-eventbridge';
 import { BadGatewayException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { CheckoutEvent } from '../commerce/checkout-event.js';
+import type { CheckoutEvent } from '../service-messages/checkout-event.js';
 
 // Preserve the SDK code and request ID for the global logger, not the client response.
 class CheckoutPublishException extends BadGatewayException {

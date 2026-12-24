@@ -7,7 +7,7 @@ import { jest } from '@jest/globals';
 const id = '123e4567-e89b-42d3-a456-426614174000';
 const product = { name: 'Phone', description: 'Unlocked', priceInCents: 29900, currency: 'USD' };
 const send = jest.fn<(command: PutCommand | GetCommand | QueryCommand | DeleteCommand) => Promise<unknown>>();
-let handler: typeof import('../lambda.js').handler;
+let handler: typeof import('./lambda.js').handler;
 
 beforeAll(async () => {
   process.env.APP_ENV = 'prod';
@@ -16,7 +16,7 @@ beforeAll(async () => {
   process.env.PRODUCTS_CATEGORY_INDEX_NAME = 'ProductsByCategory';
   jest.spyOn(DynamoDBDocumentClient.prototype, 'send')
     .mockImplementation(send as typeof DynamoDBDocumentClient.prototype.send);
-  ({ handler } = await import('../lambda.js'));
+  ({ handler } = await import('./lambda.js'));
 });
 
 beforeEach(() => send.mockReset());
@@ -154,7 +154,7 @@ test('only logs bounded dev diagnostics and keeps the same public 500', async ()
     await jest.isolateModulesAsync(async () => {
       const { DynamoDBDocumentClient: DevClient } = await import('@aws-sdk/lib-dynamodb');
       const { ConsoleLogger: DevLogger } = await import('@nestjs/common');
-      const { handler: devHandler } = await import('../lambda.js');
+      const { handler: devHandler } = await import('./lambda.js');
       const devSend = jest.spyOn(DevClient.prototype, 'send');
       const logger = jest.spyOn(DevLogger.prototype, 'error').mockImplementation(() => undefined);
       try {

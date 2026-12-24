@@ -10,8 +10,9 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { couponCodeSchema } from '../commerce/coupon.js';
+import { couponCodeSchema } from '../service-messages/coupon.js';
 import { CouponAdminGuard } from './guards/coupon-admin.guard.js';
+import { pageSizeSchema } from '../http/page-size.js';
 import { CouponsService } from './coupons.service.js';
 import {
   createCouponsSchema,
@@ -33,8 +34,9 @@ export class CouponsController {
   @Get()
   list(
     @Query('cursor', { schema: couponCodeSchema.optional() }) cursor?: string,
+    @Query('limit', { schema: pageSizeSchema }) limit?: number,
   ) {
-    return this.coupons.list(cursor);
+    return this.coupons.list(cursor, limit);
   }
 
   @Get(':code')

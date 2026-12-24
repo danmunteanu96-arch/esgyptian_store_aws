@@ -2,7 +2,7 @@
 set -euo pipefail
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-(( $# == 0 )) || fail 'Run bash workscripts/destroy without arguments.'
+(( $# == 0 )) || fail 'Run bash workscripts/destroy.sh without arguments.'
 
 profile=${AWS_PROFILE:-default}
 read -r -p "AWS profile [$profile]: " selected

@@ -12,7 +12,7 @@ export class CouponsAppModule {
   static forRole(role: 'api' | 'evaluator'): DynamicModule {
     return {
       module: CouponsAppModule,
-      imports: [BunRuntimeModule.forTable('COUPONS_TABLE_NAME')],
+      imports: [BunRuntimeModule.withRequiredTable('COUPONS_TABLE_NAME')],
       controllers: [ReadinessController, role === 'api' ? CouponsController : CouponEvaluationController],
       providers: [CouponRepository, CouponsService, ...(role === 'api' ? [CouponAdminGuard] : [])],
     };

@@ -109,7 +109,8 @@ test("routes Basket to an image Lambda with its own table and event bus", () => 
       Variables: Match.objectLike({
         BASKET_TABLE_NAME: Match.anyValue(),
         BASKET_EVENT_BUS_NAME: { Ref: busId },
-        PRODUCTS_TABLE_NAME: { Ref: productsTableId },
+        PRODUCTS_TABLE_NAME: Match.absent(),
+        PRODUCTS_API_URL: Match.anyValue(),
         COUPON_EVALUATOR_FUNCTION_NAME: { Ref: evaluator },
         COUPONS_TABLE_NAME: Match.absent(),
         APP_ENV: "dev",
@@ -123,10 +124,7 @@ test("routes Basket to an image Lambda with its own table and event bus", () => 
           Action: "events:PutEvents",
           Resource: { "Fn::GetAtt": [busId, "Arn"] },
         }),
-        Match.objectLike({
-          Action: "dynamodb:BatchGetItem",
-          Resource: { "Fn::GetAtt": [productsTableId, "Arn"] },
-        }),
+
       ]),
     },
   });
@@ -159,6 +157,9 @@ test("routes Basket to an image Lambda with its own table and event bus", () => 
     ]),
   );
   expect(JSON.stringify(basketPolicy)).toContain(evaluator);
+  expect(JSON.stringify(basketPolicy)).not.toContain(productsTableId);
+  expect(basketPolicy).toContainEqual(expect.objectContaining({ Action: "execute-api:Invoke" }));
+  expect(JSON.stringify(basketPolicy)).toContain("$default/GET/product/*");
   expect(JSON.stringify(basketPolicy)).not.toContain(couponsTable);
   expect(policyFor("CouponEvaluatorFunction")).toEqual([
     expect.objectContaining({

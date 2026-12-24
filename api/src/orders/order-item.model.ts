@@ -1,9 +1,9 @@
-import type { CheckoutLine } from '../commerce/checkout-event.js';
+import type { CheckoutLine, CheckoutEvent } from '../service-messages/checkout-event.js';
 
 export interface OrderItem {
   ownerId: string; // Partition key.
   orderId: string; // Sort key.
-  version: 1;
+  version: CheckoutEvent['version'];
   items: CheckoutLine[];
   currency: string;
   subtotalInCents: number;

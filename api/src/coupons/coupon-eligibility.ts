@@ -1,7 +1,7 @@
 import type {
   CouponDecision,
   CouponEvaluation,
-} from '../commerce/coupon-evaluation.js';
+} from '../service-messages/coupon-evaluation.js';
 import type { CouponItem } from './coupon-item.model.js';
 
 export function evaluateCoupon(

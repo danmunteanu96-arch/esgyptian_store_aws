@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ownerIdSchema } from '../commerce/checkout-event.js';
+import { ownerIdSchema } from '../service-messages/checkout-event.js';
 import { requestContext } from './request-context.js';
 
 export interface AwsRequest extends IncomingMessage {

@@ -7,10 +7,13 @@ import {
   QueryCommand,
   TransactWriteCommand,
 } from '@aws-sdk/lib-dynamodb';
+import { defaultPageSize } from '../http/page-size.js';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { couponKey, couponScope } from '../commerce/coupon.js';
 import type { CouponItem, CouponTerms } from './coupon-item.model.js';
+
+const couponScope = 'coupons';
+const couponKey = (code: string) => ({ scope: couponScope, code }) as const;
 
 @Injectable()
 export class CouponRepository {
@@ -61,14 +64,14 @@ export class CouponRepository {
     return Item as CouponItem | undefined;
   }
 
-  async list(cursor?: string) {
+  async list(cursor?: string, limit = defaultPageSize) {
     const result = await this.db.send(
       new QueryCommand({
         TableName: this.table,
         KeyConditionExpression: '#scope = :scope',
         ExpressionAttributeNames: { '#scope': 'scope' },
         ExpressionAttributeValues: { ':scope': couponScope },
-        Limit: 25,
+        Limit: limit,
         ExclusiveStartKey: cursor ? couponKey(cursor) : undefined,
       }),
     );

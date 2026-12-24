@@ -10,7 +10,7 @@ import { PRODUCTS_CATALOG_INDEX, PRODUCTS_CATEGORY_INDEX, type DeploymentEnviron
 export function createProductsFunction(scope: Construct, code: Code, table: ITableV2, environment: DeploymentEnvironment): Function {
   const handler = new Function(scope, 'ProductsFunction', {
     runtime: Runtime.NODEJS_24_X,
-    handler: 'lambda.handler',
+    handler: 'products/lambda.handler',
     code,
     memorySize: 512,
     timeout: Duration.seconds(10),

@@ -62,7 +62,7 @@ npm --prefix api run package:lambda
 (cd infra && DEPLOY_ENV=dev npx --no-install cdk diff InfraStack --profile "$AWS_PROFILE")
 ```
 
-Expect Orders and Coupons tables; separate Bun images for Orders and Coupons, each with an API Lambda and a privately invoked Lambda; an EventBridge rule on the existing Basket bus; one SQS work queue and one shared dead-letter queue. Basket gains invoke access to the Coupon evaluator only, not to Coupons storage. Stop for any unexpected table or queue replacement. If the earlier Node-based Orders draft was deployed, stop and review the Lambda/SQS cutover before continuing.
+Expect Orders and Coupons tables; separate Bun images for Orders and Coupons, each with an API Lambda and a privately invoked Lambda; an EventBridge rule on the existing Basket bus; one SQS work queue and one shared dead-letter queue. Basket can invoke the private coupon evaluator and sign GET requests to the existing `/product/{id}` route. It cannot read the Products or Coupons tables. Stop for any unexpected table or queue replacement. If the earlier Node-based Orders draft was deployed, stop and review the Lambda/SQS cutover before continuing.
 
 From the repository root, run the deploy script. It checks Docker, packages the Node.js Products ZIP, and deploys the dev stack. CDK builds and publishes the Basket, Orders and Coupons Bun images. Wait for success and copy `ProductsApiUrl`, the shared base URL.
 
@@ -222,7 +222,7 @@ The normal checkout already deleted the basket. If the test stopped before check
 ## 8. Optional: tear down the dev stack
 
 ```bash
-bash workscripts/destroy
+bash workscripts/destroy.sh
 ```
 
 The script verifies the AWS target and the store's `InfraStack`, then requires typed confirmation. CloudFormation deletes the dev application resources; the script **never** deletes `CDKToolkit`, prod, or resources retained by older deployments. Do not destroy the stack just to clean up smoke fixtures.

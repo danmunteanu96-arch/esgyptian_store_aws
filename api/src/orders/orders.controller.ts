@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { IamOwner } from '../http/decorators/iam-owner.decorator.js';
+import { pageSizeSchema } from '../http/page-size.js';
 import { OrdersService } from './orders.service.js';
 
 const orderIdSchema = z.uuidv4();
@@ -13,8 +14,9 @@ export class OrdersController {
   list(
     @IamOwner() ownerId: string,
     @Query('cursor', { schema: orderIdSchema.optional() }) cursor?: string,
+    @Query('limit', { schema: pageSizeSchema }) limit?: number,
   ) {
-    return this.orders.list(ownerId, cursor);
+    return this.orders.list(ownerId, cursor, limit);
   }
 
   @Get(':orderId')

@@ -5,7 +5,6 @@ import {
   PutEventsCommand,
 } from '@aws-sdk/client-eventbridge';
 import {
-  BatchGetCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
@@ -21,6 +20,7 @@ const items = [
 const ownerId = '111111111111:caller-a';
 const updatedAt = '2026-01-01T00:00:00.000Z';
 const priced = {
+  ownerId,
   items: [{ ...items[0], unitPriceInCents: 1250, lineTotalInCents: 2500 }],
   totalPriceInCents: 2500,
   currency: 'USD',
@@ -28,9 +28,7 @@ const priced = {
 };
 const ddb =
   jest.fn<
-    (
-      command: BatchGetCommand | GetCommand | PutCommand | DeleteCommand,
-    ) => Promise<unknown>
+    (command: GetCommand | PutCommand | DeleteCommand) => Promise<unknown>
   >();
 const events = jest.fn<(command: PutEventsCommand) => Promise<unknown>>();
 const invoke = jest.fn<(command: InvokeCommand) => Promise<unknown>>();
@@ -44,7 +42,10 @@ beforeAll(async () => {
   jest
     .spyOn(LambdaClient.prototype, 'send')
     .mockImplementation(invoke as typeof LambdaClient.prototype.send);
-  process.env.PRODUCTS_TABLE_NAME = 'products';
+  process.env.PRODUCTS_API_URL = 'https://products.test';
+  process.env.AWS_ACCESS_KEY_ID = 'local-test';
+  process.env.AWS_SECRET_ACCESS_KEY = 'local-test';
+  process.env.AWS_REGION = 'eu-central-1';
   process.env.BASKET_EVENT_BUS_NAME = 'basket-events';
   jest
     .spyOn(DynamoDBDocumentClient.prototype, 'send')
@@ -62,6 +63,7 @@ beforeEach(() => {
   ddb.mockReset();
   events.mockReset();
   invoke.mockReset();
+  catalog.mockReset();
 });
 afterAll(async () => {
   await app?.close();
@@ -154,21 +156,52 @@ test.each([
   },
 );
 
-test('prices one basket in a batch on write and reads the snapshot with one get', async () => {
+const catalog =
+  jest.fn<(url: URL, options?: RequestInit) => Promise<Response>>();
+const originalFetch = globalThis.fetch;
+beforeAll(() => {
+  jest
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(((
+      url: Parameters<typeof fetch>[0],
+      options?: RequestInit,
+    ) =>
+      url instanceof URL && url.hostname === 'products.test'
+        ? catalog(url, options)
+        : originalFetch(url, options)) as typeof fetch);
+});
+
+function catalogReply(
+  prices: Array<{
+    productId: string;
+    unitPriceInCents: number;
+    currency: string;
+  }>,
+) {
+  catalog.mockImplementation(async (url) => {
+    const match = prices.find(
+      (p) => url.pathname === '/product/' + p.productId,
+    );
+    return match
+      ? Response.json({
+          id: match.productId,
+          priceInCents: match.unitPriceInCents,
+          currency: match.currency,
+        })
+      : new Response(null, { status: 404 });
+  });
+}
+
+test('uses signed product GETs on save and reads the basket snapshot with one get', async () => {
   const second = {
     productId: '123e4567-e89b-42d3-a456-426614174001',
     quantity: 3,
   };
-  ddb
-    .mockResolvedValueOnce({
-      Responses: {
-        products: [
-          { id: second.productId, priceInCents: 100, currency: 'USD' },
-          { id: items[0].productId, priceInCents: 1250, currency: 'USD' },
-        ],
-      },
-    })
-    .mockResolvedValueOnce({});
+  catalogReply([
+    { productId: second.productId, unitPriceInCents: 100, currency: 'USD' },
+    { productId: items[0].productId, unitPriceInCents: 1250, currency: 'USD' },
+  ]);
+  ddb.mockResolvedValueOnce({});
 
   const saved = await request('PUT', '/basket', { items: [...items, second] });
   expect(saved.status).toBe(200);
@@ -184,16 +217,14 @@ test('prices one basket in a batch on write and reads the snapshot with one get'
     currency: 'USD',
     updatedAt: expect.any(String),
   });
-  const batch = ddb.mock.calls[0][0];
-  expect(batch).toBeInstanceOf(BatchGetCommand);
-  expect((batch as BatchGetCommand).input.RequestItems?.products).toMatchObject(
-    {
-      Keys: [{ id: items[0].productId }, { id: second.productId }],
-      ConsistentRead: true,
-      ProjectionExpression: 'id, priceInCents, currency',
-    },
-  );
-  expect((ddb.mock.calls[1][0] as PutCommand).input).toMatchObject({
+  expect(catalog).toHaveBeenCalledTimes(2);
+  for (const [, options] of catalog.mock.calls) {
+    expect(new Headers(options?.headers).get('authorization')).toContain(
+      '/execute-api/aws4_request',
+    );
+  }
+  expect(invoke).not.toHaveBeenCalled();
+  expect((ddb.mock.calls[0][0] as PutCommand).input).toMatchObject({
     TableName: 'baskets',
     Item: { ...basket, ownerId },
   });
@@ -201,8 +232,8 @@ test('prices one basket in a batch on write and reads the snapshot with one get'
   const read = await request('GET', '/basket');
   expect(read.status).toBe(200);
   expect(await read.json()).toEqual(basket);
-  expect(ddb).toHaveBeenCalledTimes(3);
-  expect((ddb.mock.calls[2][0] as GetCommand).input).toMatchObject({
+  expect(ddb).toHaveBeenCalledTimes(2);
+  expect((ddb.mock.calls[1][0] as GetCommand).input).toMatchObject({
     TableName: 'baskets',
     Key: { ownerId },
     ConsistentRead: true,
@@ -212,7 +243,7 @@ test('prices one basket in a batch on write and reads the snapshot with one get'
   expect((await request('GET', '/basket', undefined, 'caller-b')).status).toBe(
     404,
   );
-  expect((ddb.mock.calls[3][0] as GetCommand).input.Key).toEqual({
+  expect((ddb.mock.calls[2][0] as GetCommand).input.Key).toEqual({
     ownerId: '111111111111:caller-b',
   });
 });
@@ -310,6 +341,16 @@ test('a failed publish leaves the frozen checkout intact for retry', async () =>
   );
 });
 
+test.each([null, {}, { version: 2 }])(
+  'invalid pending checkout is never republished',
+  async (checkout) => {
+    ddb.mockResolvedValueOnce({ Item: { ...priced, checkout } });
+    expect((await request('POST', '/basket/checkout')).status).toBe(409);
+    expect(events).not.toHaveBeenCalled();
+    expect(ddb).toHaveBeenCalledTimes(1);
+  },
+);
+
 test('a concurrent save blocks a stale checkout from being published', async () => {
   ddb.mockResolvedValueOnce({ Item: priced }).mockRejectedValueOnce(
     new ConditionalCheckFailedException({
@@ -326,73 +367,30 @@ test('rejects missing products, mixed currency, and unsafe totals before saving'
     productId: '123e4567-e89b-42d3-a456-426614174001',
     quantity: 1,
   };
-  ddb.mockResolvedValueOnce({ Responses: { products: [] } });
+  catalogReply([]);
   expect((await request('PUT', '/basket', { items })).status).toBe(422);
-
-  ddb.mockResolvedValueOnce({
-    Responses: {
-      products: [
-        { id: items[0].productId, priceInCents: 100, currency: 'USD' },
-        { id: second.productId, priceInCents: 100, currency: 'EUR' },
-      ],
-    },
-  });
+  catalogReply([
+    { productId: items[0].productId, unitPriceInCents: 100, currency: 'USD' },
+    { productId: second.productId, unitPriceInCents: 100, currency: 'EUR' },
+  ]);
   expect(
     (await request('PUT', '/basket', { items: [...items, second] })).status,
   ).toBe(422);
-
-  ddb.mockResolvedValueOnce({
-    Responses: {
-      products: [
-        {
-          id: items[0].productId,
-          priceInCents: Number.MAX_SAFE_INTEGER,
-          currency: 'USD',
-        },
-      ],
+  catalogReply([
+    {
+      productId: items[0].productId,
+      unitPriceInCents: Number.MAX_SAFE_INTEGER,
+      currency: 'USD',
     },
-  });
+  ]);
   expect((await request('PUT', '/basket', { items })).status).toBe(422);
-  expect(
-    ddb.mock.calls.every(([command]) => command instanceof BatchGetCommand),
-  ).toBe(true);
-  expect(ddb).toHaveBeenCalledTimes(3);
+  expect(ddb).not.toHaveBeenCalled();
 });
 
-test('retries unprocessed price keys and saves only after receiving the prices', async () => {
-  const keys = {
-    Keys: [{ id: items[0].productId }],
-    ConsistentRead: true,
-    ProjectionExpression: 'id, priceInCents, currency',
-  };
-  ddb
-    .mockResolvedValueOnce({ UnprocessedKeys: { products: keys } })
-    .mockResolvedValueOnce({
-      Responses: {
-        products: [
-          { id: items[0].productId, priceInCents: 1250, currency: 'USD' },
-        ],
-      },
-    })
-    .mockResolvedValueOnce({});
-  const saved = await request('PUT', '/basket', { items });
-  expect(saved.status).toBe(200);
-  expect((ddb.mock.calls[1][0] as BatchGetCommand).input.RequestItems).toEqual({
-    products: keys,
-  });
-  expect(ddb.mock.calls[2][0]).toBeInstanceOf(PutCommand);
-});
-
-// A throttled price read must not overwrite the caller's current basket.
-test('does not write a basket when catalog price retries are exhausted', async () => {
-  ddb.mockResolvedValue({
-    UnprocessedKeys: { products: { Keys: [{ id: items[0].productId }] } },
-  });
+test('does not overwrite the basket when the catalog lookup fails', async () => {
+  catalog.mockResolvedValueOnce(new Response(null, { status: 503 }));
   expect((await request('PUT', '/basket', { items })).status).toBe(503);
-  expect(ddb).toHaveBeenCalledTimes(4);
-  expect(
-    ddb.mock.calls.every(([command]) => command instanceof BatchGetCommand),
-  ).toBe(true);
+  expect(ddb).not.toHaveBeenCalled();
 });
 
 test('clears a basket without reading the catalog', async () => {
@@ -413,8 +411,8 @@ test('clears a basket without reading the catalog', async () => {
 
 test('keeps legacy baskets readable but does not check out without a saved price', async () => {
   ddb
-    .mockResolvedValueOnce({ Item: { items, updatedAt } })
-    .mockResolvedValueOnce({ Item: { items, updatedAt } });
+    .mockResolvedValueOnce({ Item: { ownerId, items, updatedAt } })
+    .mockResolvedValueOnce({ Item: { ownerId, items, updatedAt } });
   expect(await (await request('GET', '/basket')).json()).toEqual({
     items,
     updatedAt,
@@ -452,7 +450,9 @@ test('rejects invalid items, spoofed owner fields, and missing IAM context befor
 });
 
 test('empty baskets cannot check out', async () => {
-  ddb.mockResolvedValueOnce({ Item: { ...priced, items: [] } });
+  ddb.mockResolvedValueOnce({
+    Item: { ...priced, items: [], totalPriceInCents: 0, currency: null },
+  });
   expect((await request('POST', '/basket/checkout')).status).toBe(409);
   expect(events).not.toHaveBeenCalled();
 });

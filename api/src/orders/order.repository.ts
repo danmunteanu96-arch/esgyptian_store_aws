@@ -5,10 +5,11 @@ import {
   PutCommand,
   QueryCommand,
 } from '@aws-sdk/lib-dynamodb';
+import { defaultPageSize } from '../http/page-size.js';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { OrderItem } from './order-item.model.js';
-import type { CheckoutEvent } from '../commerce/checkout-event.js';
+import type { CheckoutEvent } from '../service-messages/checkout-event.js';
 
 @Injectable()
 export class OrderRepository {
@@ -54,14 +55,14 @@ export class OrderRepository {
     ).Item as OrderItem | undefined;
   }
 
-  async list(ownerId: string, cursor?: string) {
+  async list(ownerId: string, cursor?: string, limit = defaultPageSize) {
     const result = await this.db.send(
       new QueryCommand({
         TableName: this.table,
         KeyConditionExpression: 'ownerId = :owner',
         ExpressionAttributeValues: { ':owner': ownerId },
         ConsistentRead: true,
-        Limit: 25,
+        Limit: limit,
         ExclusiveStartKey: cursor ? { ownerId, orderId: cursor } : undefined,
       }),
     );

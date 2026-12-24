@@ -30,10 +30,11 @@ Authorization: {{auth}}
 
 ### List coupons (admin; nextCursor if more exist)
 # @name listCoupons
-GET {{url}}/coupons
+GET {{url}}/coupons?limit=1
 Authorization: {{auth}}
 
 ?? status == 200
+?? js response.parsedBody.items.length <= 1
 
 ### Update the coupon to 25% after checkout (admin)
 # @name updateCoupon
@@ -159,10 +160,11 @@ Authorization: {{auth}}
 
 ### List only the signed caller's orders
 # @name listOrders
-GET {{url}}/orders
+GET {{url}}/orders?limit=1
 Authorization: {{auth}}
 
 ?? status == 200
+?? js response.parsedBody.items.length <= 1
 
 ### 7. Gateway rejects an unsigned request (save apigw-requestid for Gateway logs)
 # @name rejectUnsignedBasket

@@ -1,6 +1,6 @@
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { CouponEvaluation } from '../commerce/coupon-evaluation.js';
+import type { CouponEvaluation } from '../service-messages/coupon-evaluation.js';
 import { evaluateCoupon } from './coupon-eligibility.js';
 import type { CouponItem } from './coupon-item.model.js';
 import { CouponRepository } from './coupon.repository.js';
@@ -24,19 +24,19 @@ export class CouponsService {
     return couponResponse(coupon);
   }
 
-  async list(cursor?: string) {
-    const { items, nextCursor } = await this.repository.list(cursor);
+  async list(cursor?: string, limit?: number) {
+    const { items, nextCursor } = await this.repository.list(cursor, limit);
     return { items: items.map(couponResponse), nextCursor };
   }
 
   async replace(code: string, terms: ReplaceCoupon) {
     return couponResponse(
-      await requireExisting(this.repository.replace(code, terms)),
+      await orThrowCouponNotFound(this.repository.replace(code, terms)),
     );
   }
 
   async delete(code: string) {
-    await requireExisting(this.repository.delete(code));
+    await orThrowCouponNotFound(this.repository.delete(code));
   }
 
   async evaluate(input: CouponEvaluation) {
@@ -48,7 +48,7 @@ function couponResponse({ code, percentage, minimumSpend }: CouponItem) {
   return { code, percentage, minimumSpend };
 }
 
-async function requireExisting<T>(operation: Promise<T>): Promise<T> {
+async function orThrowCouponNotFound<T>(operation: Promise<T>): Promise<T> {
   try {
     return await operation;
   } catch (error) {

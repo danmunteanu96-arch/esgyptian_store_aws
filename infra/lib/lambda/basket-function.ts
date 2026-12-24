@@ -1,6 +1,7 @@
 import type { ITableV2 } from "aws-cdk-lib/aws-dynamodb";
-import type { IEventBus } from "aws-cdk-lib/aws-events";
+import type { HttpApi } from "aws-cdk-lib/aws-apigatewayv2";
 import { PolicyStatement } from "aws-cdk-lib/aws-iam";
+import type { IEventBus } from "aws-cdk-lib/aws-events";
 import type { DockerImageCode, DockerImageFunction, IFunction } from "aws-cdk-lib/aws-lambda";
 import { RetentionDays } from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
@@ -12,7 +13,7 @@ export function createBasketFunction(
   scope: Construct,
   code: DockerImageCode,
   table: ITableV2,
-  productsTable: ITableV2,
+  productsApi: HttpApi,
   couponEvaluator: IFunction,
   bus: IEventBus,
   environment: DeploymentEnvironment,
@@ -21,7 +22,7 @@ export function createBasketFunction(
     scope, "Basket", code, environment,
     {
       BASKET_TABLE_NAME: table.tableName,
-      PRODUCTS_TABLE_NAME: productsTable.tableName,
+      PRODUCTS_API_URL: productsApi.apiEndpoint,
       COUPON_EVALUATOR_FUNCTION_NAME: couponEvaluator.functionName,
       BASKET_EVENT_BUS_NAME: bus.eventBusName,
     },
@@ -36,12 +37,9 @@ export function createBasketFunction(
   );
   couponEvaluator.grantInvoke(handler);
   bus.grantPutEventsTo(handler);
-  // Basket can batch-read catalog prices, but cannot write Products or query its indexes.
-  handler.addToRolePolicy(
-    new PolicyStatement({
-      actions: ["dynamodb:BatchGetItem"],
-      resources: [productsTable.tableArn],
-    }),
-  );
+  handler.addToRolePolicy(new PolicyStatement({
+    actions: ["execute-api:Invoke"],
+    resources: [productsApi.arnForExecuteApi("GET", "/product/*", "$default")],
+  }));
   return handler;
 }

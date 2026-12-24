@@ -8,7 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   couponDecisionSchema,
   type CouponEvaluation,
-} from '../commerce/coupon-evaluation.js';
+} from '../service-messages/coupon-evaluation.js';
 
 @Injectable()
 export class CouponLookup {

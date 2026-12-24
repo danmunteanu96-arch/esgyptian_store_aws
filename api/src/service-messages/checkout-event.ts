@@ -14,8 +14,10 @@ const checkoutLineSchema = z.strictObject({
   lineTotalInCents: centsSchema,
 });
 
+const checkoutEventVersion = 1;
+
 export const checkoutEventSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(checkoutEventVersion),
   checkoutId: z.uuidv4(),
   ownerId: ownerIdSchema,
   items: z.array(checkoutLineSchema).min(1).max(50),
@@ -28,6 +30,10 @@ export const checkoutEventSchema = z.strictObject({
 
 export type CheckoutLine = z.infer<typeof checkoutLineSchema>;
 export type CheckoutEvent = z.infer<typeof checkoutEventSchema>;
+
+export function createCheckoutEvent(data: Omit<CheckoutEvent, 'version'>): CheckoutEvent {
+  return { version: checkoutEventVersion, ...data };
+}
 
 export function hasConsistentTotals(event: CheckoutEvent): boolean {
   let subtotal = 0;

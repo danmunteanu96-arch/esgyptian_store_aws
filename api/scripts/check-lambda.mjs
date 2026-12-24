@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 process.env.PRODUCTS_TABLE_NAME = 'startup-check';
 process.env.PRODUCTS_CATALOG_INDEX_NAME = 'ProductsByCatalog';
 process.env.PRODUCTS_CATEGORY_INDEX_NAME = 'ProductsByCategory';
-const { handler } = await import('../dist/lambda/lambda.js');
+const { handler } = await import('../dist/lambda/products/lambda.js');
 
 // Lambda Node.js 24 rejects handlers that declare a third (callback) parameter.
 assert.equal(handler.length, 2, 'Packaged handler must accept only event and context');

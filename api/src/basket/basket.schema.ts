@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { couponCodeSchema } from '../commerce/coupon.js';
+import { couponCodeSchema } from '../service-messages/coupon.js';
 
 // Only the server can set the owner, prices, totals, and timestamps.
 export const basketInputSchema = z.strictObject({

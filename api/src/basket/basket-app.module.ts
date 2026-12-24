@@ -12,7 +12,7 @@ import { BasketRepository } from './basket.repository.js';
 import { BasketService } from './basket.service.js';
 import { CheckoutPublisher } from './checkout.publisher.js';
 import { CouponLookup } from './coupon-lookup.js';
-import { ProductPricesRepository } from './product-prices.repository.js';
+import { ProductPricesClient } from './product-prices.client.js';
 
 @Module({
   imports: [
@@ -24,7 +24,7 @@ import { ProductPricesRepository } from './product-prices.repository.js';
         for (const key of [
           'BASKET_TABLE_NAME',
           'BASKET_EVENT_BUS_NAME',
-          'PRODUCTS_TABLE_NAME',
+          'PRODUCTS_API_URL',
           'COUPON_EVALUATOR_FUNCTION_NAME',
         ]) {
           const value = config[key];
@@ -39,7 +39,7 @@ import { ProductPricesRepository } from './product-prices.repository.js';
   providers: [
     BasketService,
     BasketRepository,
-    ProductPricesRepository,
+    ProductPricesClient,
     CheckoutPublisher,
     CouponLookup,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },

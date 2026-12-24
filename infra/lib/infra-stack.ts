@@ -59,7 +59,6 @@ export class InfraStack extends cdk.Stack {
     );
     const api = createProductsApi(this, handler, deploymentEnvironment);
 
-    // Basket shares the gateway, but has its own runtime and only batch-read access to Products.
     const basketTable = createBasketTable(this, deploymentEnvironment);
     const basketBus = createBasketBus(this, deploymentEnvironment);
 
@@ -88,7 +87,7 @@ export class InfraStack extends cdk.Stack {
       this,
       basketCode,
       basketTable,
-      table,
+      api,
       coupons.evaluator,
       basketBus,
       deploymentEnvironment,

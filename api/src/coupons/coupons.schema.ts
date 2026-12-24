@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { centsSchema, currencySchema } from '../commerce/checkout-event.js';
-import { percentageSchema } from '../commerce/coupon.js';
+import { centsSchema, currencySchema } from '../service-messages/checkout-event.js';
+import { percentageSchema } from '../service-messages/coupon.js';
 
 const minimumSpend = z.strictObject({ currency: currencySchema, amountInCents: centsSchema.min(1) });
 const terms = { percentage: percentageSchema, minimumSpend: minimumSpend.optional() };

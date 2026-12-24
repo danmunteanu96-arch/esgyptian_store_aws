@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   hasConsistentTotals,
   type CheckoutEvent,
-} from '../commerce/checkout-event.js';
+} from '../service-messages/checkout-event.js';
 import type { OrderItem } from './order-item.model.js';
 import { OrderRepository } from './order.repository.js';
 
@@ -22,8 +22,8 @@ export class OrdersService {
     return orderResponse(order);
   }
 
-  async list(ownerId: string, cursor?: string) {
-    const { items, nextCursor } = await this.repository.list(ownerId, cursor);
+  async list(ownerId: string, cursor?: string, limit?: number) {
+    const { items, nextCursor } = await this.repository.list(ownerId, cursor, limit);
     return { items: items.map(orderResponse), nextCursor };
   }
 }

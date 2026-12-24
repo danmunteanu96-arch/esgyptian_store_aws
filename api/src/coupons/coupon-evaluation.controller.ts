@@ -2,7 +2,7 @@ import { Body, Controller, HttpCode, Post } from '@nestjs/common';
 import {
   couponEvaluationSchema,
   type CouponEvaluation,
-} from '../commerce/coupon-evaluation.js';
+} from '../service-messages/coupon-evaluation.js';
 import { CouponsService } from './coupons.service.js';
 
 @Controller('events')
