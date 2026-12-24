@@ -1,12 +1,12 @@
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { ConsoleLogger } from '@nestjs/common';
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2, Context } from 'aws-lambda';
 import { jest } from '@jest/globals';
 
 const id = '123e4567-e89b-42d3-a456-426614174000';
 const product = { name: 'Phone', description: 'Unlocked', priceInCents: 29900, currency: 'USD' };
-const send = jest.fn<(command: PutCommand | GetCommand | QueryCommand | DeleteCommand) => Promise<unknown>>();
+const send = jest.fn<(command: BatchGetCommand | PutCommand | GetCommand | QueryCommand | DeleteCommand) => Promise<unknown>>();
 let handler: typeof import('./lambda.js').handler;
 
 beforeAll(async () => {
@@ -81,6 +81,32 @@ test('creates, reads, lists, replaces, and deletes products through the Lambda',
   expect(deleted.body ?? '').toBe('');
   expect(send.mock.calls[4][0]).toBeInstanceOf(DeleteCommand);
   expect((send.mock.calls[4][0] as DeleteCommand).input.Key).toEqual({ id: stored.id });
+});
+
+test('batch prices retry only unfinished keys and omit genuinely missing products', async () => {
+  const second = '123e4567-e89b-42d3-a456-426614174001';
+  send.mockResolvedValueOnce({ Responses: { products: [{ id, ...product }] },
+    UnprocessedKeys: { products: { Keys: [{ id: second }] } } }).mockResolvedValueOnce({});
+  const reply = await request('POST', '/product/prices', { productIds: [id, second] });
+  expect(reply.statusCode).toBe(200);
+  expect(JSON.parse(reply.body!)).toEqual({ prices: [{ id, priceInCents: 29900, currency: 'USD' }] });
+  expect(send.mock.calls[0][0]).toBeInstanceOf(BatchGetCommand);
+  expect((send.mock.calls[1][0] as BatchGetCommand).input.RequestItems?.products).toMatchObject({
+    Keys: [{ id: second }], ConsistentRead: true,
+  });
+});
+
+test('incomplete catalog reads fail instead of reporting missing prices', async () => {
+  send.mockResolvedValue({ UnprocessedKeys: { products: { Keys: [{ id }] } } });
+  expect((await request('POST', '/product/prices', { productIds: [id] })).statusCode).toBe(503);
+  expect(send).toHaveBeenCalledTimes(4);
+});
+
+test('rejects invalid or duplicate batch keys before reading', async () => {
+  for (const productIds of [[], ['bad'], [id, id.toUpperCase()], Array(51).fill(id)]) {
+    expect((await request('POST', '/product/prices', { productIds })).statusCode).toBe(400);
+  }
+  expect(send).not.toHaveBeenCalled();
 });
 
 // Products can enter and leave the category index without changing their ID.

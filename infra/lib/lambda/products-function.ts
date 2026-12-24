@@ -28,6 +28,9 @@ export function createProductsFunction(scope: Construct, code: Code, table: ITab
 
   table.grant(handler, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem');
   handler.addToRolePolicy(new PolicyStatement({
+    actions: ['dynamodb:BatchGetItem'], resources: [table.tableArn],
+  }));
+  handler.addToRolePolicy(new PolicyStatement({
     actions: ['dynamodb:Query'],
     resources: [PRODUCTS_CATALOG_INDEX, PRODUCTS_CATEGORY_INDEX].map(index => `${table.tableArn}/index/${index}`),
   }));

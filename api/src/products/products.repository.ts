@@ -1,12 +1,16 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { productPrice, type ProductPrice } from '../service-messages/product-prices.js';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import {
+  BatchGetCommand,
+  type BatchGetCommandOutput,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
   QueryCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { ProductItem } from './product-item.model.js';
 import type { Product } from './products.schema.js';
@@ -22,6 +26,26 @@ export class ProductsRepository {
 
   private get tableName() {
     return this.config.getOrThrow<string>('PRODUCTS_TABLE_NAME');
+  }
+
+  async readPrices(ids: string[]): Promise<ProductPrice[]> {
+    const table = this.tableName;
+    let pending = ids.map(id => ({ id }));
+    const prices: ProductPrice[] = [];
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const result: BatchGetCommandOutput = await this.client.send(new BatchGetCommand({
+        RequestItems: { [table]: {
+          Keys: pending, ConsistentRead: true, ProjectionExpression: 'id, priceInCents, currency',
+        } },
+      }));
+      for (const row of result.Responses?.[table] ?? []) prices.push(productPrice.parse(row));
+      const remaining = result.UnprocessedKeys?.[table]?.Keys;
+      if (!remaining?.length) return prices;
+      pending = remaining.map(key => ({ id: String(key.id) }));
+      if (attempt < maxAttempts) await delay((1 + Math.random()) * 25 * 2 ** (attempt - 1));
+    }
+    throw new ServiceUnavailableException('Catalog price read was incomplete');
   }
 
   async create(product: Product): Promise<Product> {

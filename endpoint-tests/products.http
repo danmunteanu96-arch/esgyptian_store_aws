@@ -24,6 +24,17 @@ Authorization: {{auth}}
 
 ?? status == 200
 
+### Read current prices in one batch (same Products Lambda)
+# @name getPrices
+POST {{url}}/product/prices
+Authorization: {{auth}}
+Content-Type: application/json
+
+{"productIds":["{{$global.productId || manualProductId}}"]}
+
+?? status == 200
+?? js response.parsedBody.prices.length == 1
+
 ### List products
 # @name listProducts
 GET {{url}}/product?limit=2

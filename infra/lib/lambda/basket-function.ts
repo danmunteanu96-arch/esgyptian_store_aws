@@ -39,7 +39,7 @@ export function createBasketFunction(
   bus.grantPutEventsTo(handler);
   handler.addToRolePolicy(new PolicyStatement({
     actions: ["execute-api:Invoke"],
-    resources: [productsApi.arnForExecuteApi("GET", "/product/*", "$default")],
+    resources: [productsApi.arnForExecuteApi("POST", "/product/prices", "$default")],
   }));
   return handler;
 }

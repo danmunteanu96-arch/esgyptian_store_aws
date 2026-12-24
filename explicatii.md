@@ -27,11 +27,11 @@ sequenceDiagram
     participant DB as Tabela Basket
     F->>G: PUT /basket · ID produs X, cantitate 2
     G->>B: BasketController.save → BasketService.save
-    B->>G: ProductPricesClient.getProduct · GET /product/X semnat de Basket
-    G->>P: ProductsController.get → ProductsService.get
-    P->>DP: ProductsRepository.get · GetItem(X)
-    DP-->>P: Produs X, 2500 cenți, USD
-    P-->>G: 200 cu produsul
+    B->>G: ProductPricesClient.read · POST /product/prices cu toate ID-urile
+    G->>P: ProductsController.prices → ProductsService.prices
+    P->>DP: ProductsRepository.readPrices · BatchGetItem
+    DP-->>P: X, 2500 cenți, USD
+    P-->>G: 200 cu lista de prețuri
     G-->>B: Prețul oficial este 2500 cenți
     B->>B: priceBasket · 2 × 2500 = 5000 cenți
     B->>DB: BasketRepository.save · PutItem sub cheia ownerId, revizie nouă
@@ -41,8 +41,8 @@ sequenceDiagram
 **Fișierele de urmărit**, pornind din `api/src/`:
 
 - [basket/basket.controller.ts](api/src/basket/basket.controller.ts) → [basket/basket.service.ts](api/src/basket/basket.service.ts): `save()` primește produsele, cere prețurile, calculează și salvează.
-- [basket/product-prices.client.ts](api/src/basket/product-prices.client.ts): `read()` → `getProduct()` apelează **CRUD-ul Products existent**, o dată pentru fiecare ID distinct. Nu există Lambda separată pentru prețuri.
-- [products/lambda.ts](api/src/products/lambda.ts) este intrarea Node; [products.controller.ts](api/src/products/products.controller.ts) → [products.service.ts](api/src/products/products.service.ts) → [products.repository.ts](api/src/products/products.repository.ts) gestionează acel `GET`.
+- [basket/product-prices.client.ts](api/src/basket/product-prices.client.ts): `read()` trimite un singur POST semnat către **aceeași Lambda Products** pentru întregul coș. Products repetă doar citirea cheilor neprocesate de DynamoDB, nu întregul apel HTTP. Nu există Lambda separată pentru prețuri.
+- [products/lambda.ts](api/src/products/lambda.ts) este intrarea Node; [products.controller.ts](api/src/products/products.controller.ts) → [products.service.ts](api/src/products/products.service.ts) → [products.repository.ts](api/src/products/products.repository.ts) gestionează acel `POST`.
 - [basket/price-basket.ts](api/src/basket/price-basket.ts) calculează totalul; [basket/basket.repository.ts](api/src/basket/basket.repository.ts) îl persistă. În acest moment **nu există încă o comandă**.
 
 ## ② Apăs Pay. Ce așteaptă browserul înainte să poată schimba pagina?

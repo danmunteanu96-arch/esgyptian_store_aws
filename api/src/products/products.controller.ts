@@ -3,6 +3,7 @@ import {
   HttpCode, HttpStatus, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query,
 } from '@nestjs/common';
 import { productCategorySchema, productInputSchema, type ProductInput } from './products.schema.js';
+import { priceRequest, type PriceRequest } from '../service-messages/product-prices.js';
 import { ProductsService } from './products.service.js';
 
 const productId = new ParseUUIDPipe({ version: '4' });
@@ -26,6 +27,12 @@ export class ProductsController {
   @Post()
   create(@Body({ schema: productInputSchema }) input: ProductInput) {
     return this.products.create(input);
+  }
+
+  @Post('prices')
+  @HttpCode(HttpStatus.OK)
+  prices(@Body({ schema: priceRequest }) input: PriceRequest) {
+    return this.products.prices(input.productIds);
   }
 
   @Get(':id')

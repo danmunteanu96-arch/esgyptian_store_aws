@@ -10,6 +10,7 @@ NestJS runs in one Node.js 24 Lambda behind an API Gateway HTTP API. CDK infrast
 
 | Method and path | Success | Behavior |
 | --- | --- | --- |
+| `POST /product/prices` | `200` | Reads prices for 1–50 distinct product IDs. Missing products are omitted only after DynamoDB completes the read. |
 | `POST /product` | `201` | Creates a product and returns its generated UUID. |
 | `GET /product` | `200` | Returns `items` and, if available, `nextCursor`. An optional `category` restricts the query to that category. |
 | `GET /product/{id}` | `200` | Reads from the table consistently; returns `404` if absent. |

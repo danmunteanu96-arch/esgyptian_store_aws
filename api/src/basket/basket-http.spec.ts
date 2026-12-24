@@ -178,21 +178,12 @@ function catalogReply(
     currency: string;
   }>,
 ) {
-  catalog.mockImplementation(async (url) => {
-    const match = prices.find(
-      (p) => url.pathname === '/product/' + p.productId,
-    );
-    return match
-      ? Response.json({
-          id: match.productId,
-          priceInCents: match.unitPriceInCents,
-          currency: match.currency,
-        })
-      : new Response(null, { status: 404 });
-  });
+  catalog.mockResolvedValueOnce(Response.json({ prices: prices.map(p => ({
+    id: p.productId, priceInCents: p.unitPriceInCents, currency: p.currency,
+  })) }));
 }
 
-test('uses signed product GETs on save and reads the basket snapshot with one get', async () => {
+test('uses one signed batch lookup on save and reads the basket snapshot with one get', async () => {
   const second = {
     productId: '123e4567-e89b-42d3-a456-426614174001',
     quantity: 3,
@@ -217,7 +208,12 @@ test('uses signed product GETs on save and reads the basket snapshot with one ge
     currency: 'USD',
     updatedAt: expect.any(String),
   });
-  expect(catalog).toHaveBeenCalledTimes(2);
+  expect(catalog).toHaveBeenCalledTimes(1);
+  const [url, options] = catalog.mock.calls[0];
+  expect(url.pathname).toBe('/product/prices');
+  expect(options?.method).toBe('POST');
+  if (typeof options?.body !== 'string') throw new Error('Expected a JSON request body');
+  expect(JSON.parse(options.body)).toEqual({ productIds: [items[0].productId, second.productId] });
   for (const [, options] of catalog.mock.calls) {
     expect(new Headers(options?.headers).get('authorization')).toContain(
       '/execute-api/aws4_request',

@@ -49,5 +49,6 @@ export function createProductsApi(scope: Construct, handler: IFunction, environm
     methods: [HttpMethod.GET, HttpMethod.PUT, HttpMethod.DELETE],
     integration,
   });
+  api.addRoutes({ path: '/product/prices', methods: [HttpMethod.POST], integration });
   return api;
 }

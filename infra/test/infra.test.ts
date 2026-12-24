@@ -159,7 +159,7 @@ test("routes Basket to an image Lambda with its own table and event bus", () => 
   expect(JSON.stringify(basketPolicy)).toContain(evaluator);
   expect(JSON.stringify(basketPolicy)).not.toContain(productsTableId);
   expect(basketPolicy).toContainEqual(expect.objectContaining({ Action: "execute-api:Invoke" }));
-  expect(JSON.stringify(basketPolicy)).toContain("$default/GET/product/*");
+  expect(JSON.stringify(basketPolicy)).toContain("$default/POST/product/prices");
   expect(JSON.stringify(basketPolicy)).not.toContain(couponsTable);
   expect(policyFor("CouponEvaluatorFunction")).toEqual([
     expect.objectContaining({
@@ -296,7 +296,7 @@ test("routes product CRUD through a single Lambda to a retained products table",
   ).not.toContain("dynamodb:Scan");
 
   // Explicit routes only, no catch-all.
-  template.resourceCountIs("AWS::ApiGatewayV2::Route", 15);
+  template.resourceCountIs("AWS::ApiGatewayV2::Route", 16);
   for (const route of [
     "GET /orders",
     "GET /orders/{orderId}",
@@ -314,6 +314,7 @@ test("routes product CRUD through a single Lambda to a retained products table",
   for (const route of [
     "GET /product",
     "POST /product",
+    "POST /product/prices",
     "GET /product/{id}",
     "PUT /product/{id}",
     "DELETE /product/{id}",

@@ -16,6 +16,10 @@ export class ProductsService {
     return this.products.create({ ...input, id: randomUUID() });
   }
 
+  async prices(ids: string[]) {
+    return { prices: await this.products.readPrices(ids) };
+  }
+
   async get(id: string) {
     const product = await this.products.get(id);
     if (!product) throw new NotFoundException('Product not found');
